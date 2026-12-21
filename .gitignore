@@ -3,6 +3,7 @@ node_modules/
 android/
 dist/
 .env*
+!.env.example
 *.apk
 *.jks
 *.keystore
