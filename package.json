@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "main": "index.ts",
+  "engines": {
+    "node": "24.x"
+  },
   "scripts": {
     "android": "expo run:android",
     "typecheck": "tsc --noEmit",
