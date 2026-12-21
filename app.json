@@ -1,0 +1,11 @@
+{
+  "expo": {
+    "name": "Daily Planner",
+    "slug": "daily-planner",
+    "version": "0.1.0",
+    "platforms": ["android"],
+    "android": {
+      "package": "com.mkenter.dailyplanner"
+    }
+  }
+}
