@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { Task, TaskKind, TaskStatus } from './storage/contracts';
 import { addTask, editTask, listTasks, setTaskStatus, validateTask, type TaskDatabase } from './storage/tasks';
+import { backlogMessage, type BacklogLoadState } from './storage/backlogLoadState';
 
 const kinds: { value: TaskKind; label: string }[] = [
   { value: 'task', label: 'Task' }, { value: 'goal', label: 'Goal' }, { value: 'next_action', label: 'Next action' },
@@ -10,8 +11,9 @@ const statuses: { value: TaskStatus; label: string }[] = [
   { value: 'open', label: 'Open' }, { value: 'waiting', label: 'Waiting' }, { value: 'done', label: 'Done' }, { value: 'archived', label: 'Archived' },
 ];
 
-export function TaskBacklog({ db }: { db: TaskDatabase | null }) {
+export function TaskBacklog({ db, databaseFailed }: { db: TaskDatabase | null; databaseFailed: boolean }) {
   const [items, setItems] = useState<Task[]>([]);
+  const [loadState, setLoadState] = useState<BacklogLoadState>('loading');
   const [title, setTitle] = useState('');
   const [kind, setKind] = useState<TaskKind>('task');
   const [dueDate, setDueDate] = useState('');
@@ -23,12 +25,18 @@ export function TaskBacklog({ db }: { db: TaskDatabase | null }) {
   useEffect(() => {
     if (!db) return;
     let cancelled = false;
-    listTasks(db).then(result => { if (!cancelled) setItems(result); }).catch(() => { if (!cancelled) setError('Could not load the backlog. Please restart the app.'); });
+    setLoadState('loading');
+    listTasks(db).then(result => { if (!cancelled) { setItems(result); setLoadState('loaded'); } }).catch(() => { if (!cancelled) setLoadState('failed'); });
     return () => { cancelled = true; };
   }, [db]);
 
   function reset() { setTitle(''); setKind('task'); setDueDate(''); setGoalId(null); setEditing(null); }
-  async function refresh() { if (db) setItems(await listTasks(db)); }
+  async function refresh() {
+    if (!db) return;
+    setLoadState('loading');
+    try { setItems(await listTasks(db)); setLoadState('loaded'); }
+    catch (e) { setLoadState('failed'); throw e; }
+  }
   async function save() {
     if (!db || busy) return;
     const details = { title, kind, dueDate: dueDate.trim() || null, goalId: kind === 'next_action' ? goalId : null };
@@ -53,6 +61,7 @@ export function TaskBacklog({ db }: { db: TaskDatabase | null }) {
     finally { setBusy(false); }
   }
   const goals = items.filter(item => item.kind === 'goal' && item.id !== editing);
+  const message = backlogMessage(databaseFailed ? 'failed' : loadState, items.length);
   return <View style={styles.section}>
     <Text accessibilityRole="header" style={styles.heading}>Tasks and goals</Text>
     <TextInput accessibilityLabel={editing ? 'Edit task or goal title' : 'New task or goal'} editable={!busy} style={styles.input} value={title} onChangeText={setTitle} placeholder="Capture a task or goal" />
@@ -63,9 +72,9 @@ export function TaskBacklog({ db }: { db: TaskDatabase | null }) {
       <Pressable accessibilityRole="radio" accessibilityState={{ checked: goalId === null, disabled: busy }} disabled={busy} onPress={() => setGoalId(null)}><Text style={goalId === null ? styles.selected : styles.link}>None</Text></Pressable>
       {goals.map(goal => <Pressable key={goal.id} accessibilityRole="radio" accessibilityState={{ checked: goalId === goal.id, disabled: busy }} disabled={busy} onPress={() => setGoalId(goal.id)}><Text style={goalId === goal.id ? styles.selected : styles.link}>{goal.title}</Text></Pressable>)}
     </View></View>}
-    <View style={styles.options}><Pressable accessibilityRole="button" disabled={!db || busy || !title.trim()} onPress={() => void save()}><Text style={styles.link}>{editing ? 'Save changes' : 'Add'}</Text></Pressable>{editing && <Pressable accessibilityRole="button" disabled={busy} onPress={reset}><Text style={styles.link}>Cancel</Text></Pressable>}</View>
+    <View style={styles.options}><Pressable accessibilityRole="button" disabled={!db || busy || loadState === 'loading' || !title.trim()} onPress={() => void save()}><Text style={styles.link}>{editing ? 'Save changes' : 'Add'}</Text></Pressable>{editing && <Pressable accessibilityRole="button" disabled={busy} onPress={reset}><Text style={styles.link}>Cancel</Text></Pressable>}</View>
     {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
-    {items.length === 0 && <Text style={styles.label}>Your backlog is empty.</Text>}
+    {message && <Text accessibilityRole={message.kind === 'error' ? 'alert' : undefined} style={message.kind === 'error' ? styles.error : styles.label}>{message.text}</Text>}
     {items.map(item => <View key={item.id} style={styles.item}>
       <Text style={styles.title}>{item.title}</Text>
       <Text style={styles.label}>{kinds.find(k => k.value === item.kind)?.label} · {statuses.find(s => s.value === item.status)?.label}{item.dueDate ? ` · Due ${item.dueDate}` : ''}{item.goalId ? ` · Goal: ${items.find(g => g.id === item.goalId)?.title ?? 'Unavailable'}` : ''}</Text>
