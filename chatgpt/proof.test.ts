@@ -132,3 +132,39 @@ test('a failed inference transport is not automatically retried', async () => {
   await assert.rejects(syntheticDraft(request, 'test', 'gpt-6-luna', new AbortController().signal));
   assert.equal(calls, 1);
 });
+
+test('cancelling during native callback startup closes the late listener without opening a browser', async () => {
+  const { BrowserAuthentication } = await import('./browserAuthentication');
+  let finishStart!: (redirect: string) => void;
+  let installed = false;
+  let opened = false;
+  let closed = 0;
+  const auth = new BrowserAuthentication({
+    startCallback: async () => {
+      const redirect = await new Promise<string>(resolve => { finishStart = resolve; });
+      installed = true;
+      return redirect;
+    },
+    awaitCallback: async () => { throw new Error('must not wait'); },
+    closeCallback: async () => { closed++; installed = false; },
+  }, async () => { opened = true; });
+  const result = auth.authenticate('attempt', 'state', redirect => redirect);
+  auth.cancel();
+  finishStart('http://127.0.0.1/callback');
+  await assert.rejects(result, /cancelled/);
+  assert.equal(opened, false);
+  assert.equal(installed, false);
+  assert.equal(closed, 2);
+});
+
+test('browser authentication returns a completed callback and closes the listener', async () => {
+  const { BrowserAuthentication } = await import('./browserAuthentication');
+  const calls: string[] = [];
+  const auth = new BrowserAuthentication({
+    startCallback: async () => { calls.push('start'); return 'redirect'; },
+    awaitCallback: async () => { calls.push('await'); return 'callback'; },
+    closeCallback: async () => { calls.push('close'); },
+  }, async url => { calls.push(`open:${url}`); });
+  assert.equal(await auth.authenticate('attempt', 'state', redirect => redirect), 'callback');
+  assert.deepEqual(calls, ['start', 'await', 'open:redirect', 'close']);
+});

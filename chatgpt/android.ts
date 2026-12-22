@@ -8,6 +8,7 @@ import { Platform } from 'react-native';
 import { ChatGPTSession } from './session';
 import { identityFailure } from './identity';
 import { accountRequest } from './accountRequest';
+import { BrowserAuthentication } from './browserAuthentication';
 import {
   ChatGPTError,
   issuer,
@@ -35,7 +36,7 @@ const native =
     : null;
 export const chatGPTSupported = !!native;
 const vaultKey = 'daily-planner.chatgpt.v1';
-let pendingId: string | undefined;
+const browserAuthentication = native ? new BrowserAuthentication(native, (url) => WebBrowser.openBrowserAsync(url, { showTitle: false })) : null;
 const request: Requester = accountRequest(expoFetch as unknown as Requester);
 const base64url = (value: string) =>
   value.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -68,41 +69,11 @@ export const chatGPTSession = new ChatGPTSession({
   },
   request,
   async authenticate(attempt, url) {
-    const module = requireAndroid();
-    const id = Crypto.randomUUID();
-    pendingId = id;
-    try {
-      const redirect = await module.startCallback(id, attempt.state);
-      if (pendingId !== id) throw new ChatGPTError('ChatGPT sign-in was cancelled. Try again.');
-      const callback = module.awaitCallback(id);
-      // Attach a rejection handler immediately, including when browser launch fails.
-      const settled = callback.then(
-        (value) => ({ value }),
-        () => ({ value: undefined }),
-      );
-      await WebBrowser.openBrowserAsync(url(redirect), { showTitle: false });
-      const result = await settled;
-      if (!result.value)
-        throw new ChatGPTError(
-          'ChatGPT sign-in was cancelled or timed out. Try again.',
-        );
-      return result.value;
-    } catch (error) {
-      throw error instanceof ChatGPTError
-        ? error
-        : new ChatGPTError(
-            'The ChatGPT sign-in browser could not complete. Try again.',
-          );
-    } finally {
-      if (pendingId === id) pendingId = undefined;
-      await module.closeCallback(id).catch(() => {});
-    }
+    if (!browserAuthentication) requireAndroid();
+    return browserAuthentication!.authenticate(Crypto.randomUUID(), attempt.state, url);
   },
   cancelAuthentication() {
-    const id = pendingId;
-    pendingId = undefined;
-    if (id && native)
-      void native.closeCallback(id).catch(() => {});
+    browserAuthentication?.cancel();
   },
   async verifyId(token, clientId, nonce, subject) {
     const module = requireAndroid();
