@@ -28,7 +28,7 @@ export async function migrate(db: MigrationDatabase): Promise<void> {
   try {
     const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
     const version = row?.user_version;
-    if (version == null || version > migrations.length) throw new Error('Unsupported database version');
+    if (version == null || version < 0 || version > migrations.length) throw new Error('Unsupported database version');
     for (let i = version; i < migrations.length; i++) {
       await db.execAsync(migrations[i]);
       await db.execAsync(`PRAGMA user_version = ${i + 1}`);
