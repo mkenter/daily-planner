@@ -1,9 +1,11 @@
 node_modules/
 .expo/
-android/
+/android/
 dist/
 .env*
 !.env.example
 *.apk
 *.jks
 *.keystore
+
+modules/*/android/build/
