@@ -5,6 +5,7 @@ import { sampleTasks } from './fixtures';
 import { openPlannerDatabase } from './storage/database';
 import { activeIntentions, addIntention, deactivateIntention, editIntention, type IntentionDatabase } from './storage/intentions';
 import type { Intention } from './storage/contracts';
+import { loadIntentions, saveAndRefresh } from './storage/intentionLifecycle';
 
 export default function App() {
   const [db, setDb] = useState<IntentionDatabase | null>(null);
@@ -19,13 +20,13 @@ export default function App() {
     let opened: Awaited<ReturnType<typeof openPlannerDatabase>> | null = null;
     (async () => {
       try {
-        opened = await openPlannerDatabase();
-        const items = await activeIntentions(opened);
-        if (!cancelled) { setIntentions(items); setDb(opened); }
+        const result = await loadIntentions(openPlannerDatabase);
+        if (cancelled) { await result.db.closeAsync(); return; }
+        opened = result.db;
+        setIntentions(result.items); setDb(result.db);
       } catch { if (!cancelled) setError('Could not load intentions. Please restart the app.'); }
-      if (cancelled && opened) { await opened.closeAsync(); opened = null; }
     })();
-    return () => { cancelled = true; if (opened) { void opened.closeAsync(); opened = null; } };
+    return () => { cancelled = true; if (opened) void opened.closeAsync(); };
   }, []);
 
   async function save() {
@@ -33,11 +34,14 @@ export default function App() {
     if (!db || !value || busy) return;
     setBusy(true); setError('');
     try {
-      if (editing) await editIntention(db, editing, value);
-      else await addIntention(db, `${Date.now()}-${Math.random().toString(36).slice(2)}`, value);
-      setIntentions(await activeIntentions(db)); setText(''); setEditing(null);
-    } catch { setError('Could not save the intention. Please try again.'); }
-    finally { setBusy(false); }
+      const result = await saveAndRefresh(
+        () => editing ? editIntention(db, editing, value) : addIntention(db, `${Date.now()}-${Math.random().toString(36).slice(2)}`, value),
+        () => { setText(''); setEditing(null); },
+        async () => { setIntentions(await activeIntentions(db)); },
+      );
+      if (result === 'save-failed') setError('Could not save the intention. Please try again.');
+      if (result === 'refresh-failed') setError('Intention saved, but the list could not be refreshed. Please restart the app.');
+    } finally { setBusy(false); }
   }
 
   async function deactivate(id: string) {
@@ -67,10 +71,10 @@ export default function App() {
               <Pressable accessibilityRole="button" accessibilityLabel={`Deactivate ${item.text}`} disabled={busy} onPress={() => void deactivate(item.id)}><Text style={styles.link}>Deactivate</Text></Pressable>
             </View>
           </View>)}
-          <TextInput accessibilityLabel={editing ? 'Edit intention' : 'New intention'} style={styles.input} value={text} onChangeText={setText} placeholder="Write an intention" />
+          <TextInput editable={!busy} accessibilityLabel={editing ? 'Edit intention' : 'New intention'} style={styles.input} value={text} onChangeText={setText} placeholder="Write an intention" />
           <View style={styles.actions}>
             <Pressable accessibilityRole="button" disabled={!db || busy || !text.trim()} onPress={() => void save()}><Text style={styles.link}>{editing ? 'Save changes' : 'Add intention'}</Text></Pressable>
-            {editing && <Pressable accessibilityRole="button" onPress={() => { setEditing(null); setText(''); }}><Text style={styles.link}>Cancel</Text></Pressable>}
+            {editing && <Pressable accessibilityRole="button" disabled={busy} onPress={() => { setEditing(null); setText(''); }}><Text style={styles.link}>Cancel</Text></Pressable>}
           </View>
           {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
         </View>
