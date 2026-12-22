@@ -73,6 +73,7 @@ export const chatGPTSession = new ChatGPTSession({
     pendingId = id;
     try {
       const redirect = await module.startCallback(id, attempt.state);
+      if (pendingId !== id) throw new ChatGPTError('ChatGPT sign-in was cancelled. Try again.');
       const callback = module.awaitCallback(id);
       // Attach a rejection handler immediately, including when browser launch fails.
       const settled = callback.then(
@@ -98,8 +99,10 @@ export const chatGPTSession = new ChatGPTSession({
     }
   },
   cancelAuthentication() {
-    if (pendingId && native)
-      void native.closeCallback(pendingId).catch(() => {});
+    const id = pendingId;
+    pendingId = undefined;
+    if (id && native)
+      void native.closeCallback(id).catch(() => {});
   },
   async verifyId(token, clientId, nonce, subject) {
     const module = requireAndroid();

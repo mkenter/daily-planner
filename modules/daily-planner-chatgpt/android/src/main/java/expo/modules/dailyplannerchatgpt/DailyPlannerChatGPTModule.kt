@@ -10,6 +10,7 @@ import kotlinx.coroutines.withContext
 class DailyPlannerChatGPTModule : Module() {
   private var callback: LoopbackCallback? = null
   private var attemptId: String? = null
+  private var destroyed = false
 
   override fun definition() = ModuleDefinition {
     Name("DailyPlannerChatGPT")
@@ -17,6 +18,7 @@ class DailyPlannerChatGPTModule : Module() {
       withContext(Dispatchers.IO) {
         try {
           synchronized(this@DailyPlannerChatGPTModule) {
+            if (destroyed) throw IllegalStateException("Module destroyed")
             callback?.close()
             callback = LoopbackCallback(state)
             attemptId = id
@@ -66,8 +68,12 @@ class DailyPlannerChatGPTModule : Module() {
       }
     }
     OnDestroy {
-      callback?.close()
-      callback = null
+      synchronized(this@DailyPlannerChatGPTModule) {
+        destroyed = true
+        callback?.close()
+        callback = null
+        attemptId = null
+      }
     }
   }
 }

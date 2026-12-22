@@ -76,7 +76,7 @@ function schemaErrorMessage(message: unknown): string | undefined {
     ].includes(match[2])
   )
     return;
-  return message;
+  return 'ChatGPT rejected the static response schema at an allowlisted location.';
 }
 /** Allowlisted metadata only: no response bodies, messages, tokens or narration. */
 export function connectionDiagnostic(

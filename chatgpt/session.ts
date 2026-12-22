@@ -131,12 +131,20 @@ export class ChatGPTSession {
     return this.exclusive(async () => {
       this.publish({ busy: true, error: '' });
       try {
+        // A failed write may contain rotated or removed credentials in memory.
+        // Retry that write before reading to avoid reviving stale credentials.
+        if (this.dirty && this.vault) {
+          await this.persist();
+          this.publish({ ready: true });
+          return;
+        }
         const raw = await this.dependencies.read();
         this.vault =
           raw === null
             ? { version: 1, host: this.dependencies.uuid(), accounts: [] }
             : vaultSchema.parse(JSON.parse(raw));
         if (raw === null) await this.persist();
+        else this.dirty = false;
         this.publish({ ready: true });
       } catch {
         // Never replace unreadable credentials (or touch the separate journal).
@@ -276,6 +284,8 @@ export class ChatGPTSession {
           this.dependencies.crypto,
           previous ?? this.provisionalClient,
         );
+        if (authentication.signal.aborted)
+          throw new ChatGPTError('ChatGPT sign-in was cancelled. Try again.');
         stage = 'browser';
         const callback = await this.dependencies.authenticate(
           attempt,
@@ -451,7 +461,7 @@ export class ChatGPTSession {
             this.dependencies.request,
             value.credentials.accessToken,
             signal,
-          ),
+          ), 30_000, controller.signal,
         );
         const model = inferenceModel(models);
         value.account.model = model.slug;
@@ -501,7 +511,8 @@ export class ChatGPTSession {
       let revoked = false;
       try {
         const account = this.active();
-        const token = account.credentials?.refreshToken;
+        const token = account.credentials?.refreshToken ?? account.credentials?.accessToken;
+        const tokenType = account.credentials?.refreshToken ? 'refresh_token' : 'access_token';
         if (token) {
           for (let attempt = 0; attempt < 2; attempt++) {
             try {
@@ -529,7 +540,7 @@ export class ChatGPTSession {
                     },
                     body: new URLSearchParams({
                       token,
-                      token_type_hint: 'refresh_token',
+                      token_type_hint: tokenType,
                       client_id: account.clientId,
                     }).toString(),
                     signal,
@@ -544,7 +555,7 @@ export class ChatGPTSession {
             if (attempt === 0)
               await new Promise((resolve) => setTimeout(resolve, 500));
           }
-        } else revoked = true;
+        } else revoked = !account.credentials && !this.dirty;
         account.credentials = undefined;
         await this.persist();
         this.publish({

@@ -4,6 +4,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import { authorizationUrl, prepareAttempt, validateCallback } from './oauth';
 import { syntheticDraft } from './draft';
 import { ResponseStream } from './stream';
+import { discoverModels } from './api';
+import { ChatGPTError, connectionDiagnostic } from './oauth';
 
 const crypto = { secret: async () => randomBytes(32).toString('hex'), sha256: async (s: string) => createHash('sha256').update(s).digest('base64url') };
 test('new registration uses Daily Planner identity and rejects unbound callbacks', async () => {
@@ -21,10 +23,13 @@ test('new registration uses Daily Planner identity and rejects unbound callbacks
 });
 test('synthetic draft sends one fixed request and requires complete structured output', async () => {
   let calls = 0;
-  const request = async (_url: string, init?: RequestInit) => {
+  const request = async (url: string, init?: RequestInit) => {
     calls++;
+    assert.equal(url, 'https://api.openai.com/v1/responses');
+    assert.equal(init?.method, 'POST');
     const body = JSON.parse(String(init?.body));
     assert.equal(body.store, false); assert.equal(body.stream, true);
+    assert.equal(body.reasoning.effort, 'low');
     assert.match(body.input[0].content, /Synthetic example/);
     const output = JSON.stringify({ tasks: [{ title: 'Water plants', reason: 'Keep them healthy' }] });
     const events = `data: ${JSON.stringify({type:'response.output_text.delta',delta:output})}\n\ndata: ${JSON.stringify({type:'response.completed',response:{status:'completed'}})}\n\n`;
@@ -64,4 +69,44 @@ test('sign-in stores only its issued registration and refuses a draft without pl
   let sent = false;
   await assert.rejects(session.authorized(async () => { sent = true; }));
   assert.equal(sent, false); assert.equal(modelRequests, 0);
+});
+
+
+test('completed malformed structured response is rejected', async () => {
+  const events = `data: ${JSON.stringify({type:'response.output_text.delta',delta:'{}'})}\n\ndata: ${JSON.stringify({type:'response.completed',response:{status:'completed'}})}\n\n`;
+  await assert.rejects(syntheticDraft(async () => new Response(events), 'test', 'test', new AbortController().signal), /valid structured daily plan/);
+});
+
+test('malformed catalog JSON produces controlled error', async () => {
+  await assert.rejects(discoverModels(async () => new Response('{'), 'test', new AbortController().signal), (error: unknown) => error instanceof ChatGPTError && /invalid model catalog/.test(error.message));
+});
+
+test('schema diagnostics never forward server-controlled context', () => {
+  const response = new Response('', {status:400});
+  const diagnostic = connectionDiagnostic('inference', response, {error:{code:'invalid_json_schema', message:"Invalid schema for response_format 'daily_plan': In context=(private), 'allOf' is not permitted."}});
+  assert.ok(!JSON.stringify(diagnostic).includes('private'));
+});
+
+test('sign-out revokes an access token and retries failed secure cleanup', async () => {
+  const { ChatGPTSession } = await import('./session');
+  const account = {clientId:'issued', subject:'subject', credentials:{accessToken:'access', idToken:'id', scopes:['openid'], expiresAt:Date.now()+3600000}};
+  let stored = JSON.stringify({version:1, host:'e2221b11-7e08-4349-9e5e-abc165417123', active:'issued', accounts:[account]});
+  let fail = true;
+  let hint = '';
+  const session = new ChatGPTSession({
+    read:async()=>stored, write:async value=>{ if (fail) { fail = false; throw Error('storage'); } stored=value; },
+    uuid:()=> 'e2221b11-7e08-4349-9e5e-abc165417123', crypto,
+    authenticate:async()=>'', cancelAuthentication:()=>{}, verifyId:async()=>({subject:'subject'}),
+    request:async (url, init)=> {
+      if (url.includes('openid-configuration')) return new Response(JSON.stringify({issuer:'https://auth.openai.com',revocation_endpoint:'https://auth.openai.com/revoke'}));
+      hint = new URLSearchParams(String(init?.body)).get('token_type_hint') ?? '';
+      return new Response('', {status:200});
+    },
+  });
+  await session.restore();
+  await session.signOut();
+  assert.equal(hint, 'access_token');
+  assert.match(session.getSnapshot().error, /Retry sign-out/);
+  await session.signOut();
+  assert.equal(JSON.parse(stored).accounts[0].credentials, undefined);
 });

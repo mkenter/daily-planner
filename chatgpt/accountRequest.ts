@@ -36,7 +36,7 @@ export function accountRequest(request: Requester): Requester {
         if (!dnsFailure || init?.signal?.aborted) throw error;
         if (attempt === 1) {
           throw new ChatGPTError(
-            'Android could not resolve the ChatGPT server address. Check the device or emulator network and DNS settings, then retry sign-in. Your journal and draft are retained.',
+            'Android could not resolve the ChatGPT server address. Check the device or emulator network and DNS settings, then retry the request. Your journal and draft are retained.',
           );
         }
         await waitForRetry(init?.signal ?? undefined);

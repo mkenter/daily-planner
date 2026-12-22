@@ -82,7 +82,7 @@ export async function discoverModels(
     signal,
   });
   await checkResponse(response, 'model_catalog');
-  const result = catalogSchema.safeParse(await response.json());
+  const result = catalogSchema.safeParse(await response.json().catch(() => undefined));
   if (!result.success)
     throw new ChatGPTError(
       'ChatGPT returned an invalid model catalog. Retry account access.',

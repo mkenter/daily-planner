@@ -67,10 +67,11 @@ internal object IdTokenVerifier {
       reject("verifier_unavailable")
     }
     if (claims.subject.isBlank()) reject("subject_invalid")
-    val authorizedParty = claims.getStringClaim("azp")
+    fun optionalString(name: String): String? = try { claims.getStringClaim(name) } catch (_: Exception) { reject("claims_invalid") }
+    val authorizedParty = optionalString("azp")
     if (!((claims.audience.size == 1 || authorizedParty != null) &&
       (authorizedParty == null || authorizedParty == clientId))) reject("authorized_party_mismatch")
-    val sessionId = claims.getStringClaim("sid")
+    val sessionId = optionalString("sid")
     if (sessionId != null && sessionId.isBlank()) reject("session_invalid")
     // Nimbus converts JWT NumericDate seconds to Date milliseconds; no timezone conversion.
     // Evaluate against the same clock snapshot used for expiry and not-before validation.
@@ -80,8 +81,8 @@ internal object IdTokenVerifier {
     }
     return buildMap {
       put("subject", claims.subject)
-      claims.getStringClaim("email")?.let { put("email", it) }
-      claims.getStringClaim("name")?.let { put("name", it) }
+      optionalString("email")?.let { put("email", it) }
+      optionalString("name")?.let { put("name", it) }
     }
   }
 }

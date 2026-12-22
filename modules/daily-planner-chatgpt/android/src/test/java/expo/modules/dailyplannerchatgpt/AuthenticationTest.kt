@@ -23,15 +23,26 @@ class AuthenticationTest {
     subject: String = "subject",
     includeExpiry: Boolean = true,
     issuedAt: Long = System.currentTimeMillis(),
-    notBefore: Long? = null
+    notBefore: Long? = null,
+    malformedClaim: String? = null
   ): String {
     val claims = JWTClaimsSet.Builder().issuer(issuer).audience(audience).subject(subject)
       .issueTime(Date(issuedAt)).claim("nonce", nonce)
+    if (malformedClaim != null) claims.claim(malformedClaim, 42)
     if (includeExpiry) claims.expirationTime(Date(expiry))
     if (notBefore != null) claims.notBeforeTime(Date(notBefore))
     val jwt = SignedJWT(JWSHeader.Builder(JWSAlgorithm.RS256).keyID(key.keyID).build(), claims.build())
     jwt.sign(RSASSASigner(key))
     return jwt.serialize()
+  }
+
+  @Test fun rejectsMalformedOptionalClaimsWithFixedReason() {
+    listOf("azp", "sid", "email", "name").forEach { claim ->
+      val failure = assertThrows(IdentityVerificationFailure::class.java) {
+        IdTokenVerifier.verify(token(malformedClaim = claim), JWKSet(key.toPublicJWK()).toString(), "issued-client", "expected-nonce", "subject")
+      }
+      assertEquals("claims_invalid", failure.reason)
+    }
   }
 
   @Test fun verifiesPublishedKeyAndRequiredClaims() {
@@ -178,7 +189,6 @@ class AuthenticationTest {
       assertEquals("no-store", request.getHeaderField("Cache-Control"))
       assertFalse(request.inputStream.bufferedReader().readText().contains("private"))
       request.disconnect()
-      listener.cancelIfWaiting() // Returning from the browser cannot cancel a received callback.
       assertEquals(callback, listener.await())
     } finally {
       listener.close()

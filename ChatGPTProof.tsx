@@ -37,8 +37,8 @@ export function ChatGPTProof() {
     <Text>Register Daily Planner separately and choose whether to allow eligible requests to use your ChatGPT plan. The proof sends only a fixed synthetic example.</Text>
     {!chatGPTSupported && <Text>ChatGPT sign-in requires an Android development build.</Text>}
     {state.connected ? <Text>{state.planAccess ? 'Connected; plan permission granted.' : 'Connected; plan permission not granted.'}</Text> : <Text>Not connected.</Text>}
-    {chatGPTSupported && <Pressable accessibilityRole="button" disabled={!state.ready || state.busy} onPress={() => void chatGPTSession.signIn(state.active, !state.planAccess && state.connected)}><Text style={{ color: '#234D3B', fontWeight: '700' }}>{state.connected ? 'Reconnect or enable plan access' : 'Continue with ChatGPT'}</Text></Pressable>}
-    {state.connected && <Pressable accessibilityRole="button" disabled={state.busy} onPress={() => void chatGPTSession.signOut()}><Text>Sign out</Text></Pressable>}
+    {chatGPTSupported && <Pressable accessibilityRole="button" disabled={!state.ready || state.busy || busy} onPress={() => void chatGPTSession.signIn(state.active, !state.planAccess && state.connected)}><Text style={{ color: '#234D3B', fontWeight: '700' }}>{state.connected ? 'Reconnect or enable plan access' : 'Continue with ChatGPT'}</Text></Pressable>}
+    {state.active && <Pressable accessibilityRole="button" disabled={state.busy || busy} onPress={() => void chatGPTSession.signOut()}><Text>Sign out</Text></Pressable>}
     <Pressable accessibilityRole="button" disabled={attempted || busy || !state.connected || !state.planAccess} onPress={() => void generate()}><Text style={{ color: attempted || !state.planAccess ? '#66776b' : '#234D3B', fontWeight: '700' }}>Generate one synthetic draft</Text></Pressable>
     {attempted && !draft && <Text>The synthetic draft attempt has already been used or secure storage is unavailable.</Text>}
     {draft && <View><Text accessibilityRole="header">Completed synthetic draft</Text>{draft.tasks.map((task, index) => <Text key={index}>{task.title} — {task.reason}</Text>)}</View>}
