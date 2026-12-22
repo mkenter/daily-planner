@@ -110,3 +110,18 @@ test('sign-out revokes an access token and retries failed secure cleanup', async
   await session.signOut();
   assert.equal(JSON.parse(stored).accounts[0].credentials, undefined);
 });
+
+test('model selection uses only the requested GPT-6 Luna model', async () => {
+  const { chatGPTInference, inferenceModel } = await import('./policy');
+  assert.equal(chatGPTInference.model, 'gpt-6-luna');
+  assert.equal(chatGPTInference.reasoningEffort, 'low');
+  assert.equal(inferenceModel([{ slug: 'gpt-6-luna', display_name: 'GPT-6 Luna' }]).slug, 'gpt-6-luna');
+  assert.throws(() => inferenceModel([{ slug: 'other', display_name: 'Other' }]), /GPT-6 Luna is unavailable/);
+});
+
+test('a failed inference transport is not automatically retried', async () => {
+  let calls = 0;
+  const request = async () => { calls++; throw new Error('Unable to resolve host'); };
+  await assert.rejects(syntheticDraft(request, 'test', 'gpt-6-luna', new AbortController().signal));
+  assert.equal(calls, 1);
+});
