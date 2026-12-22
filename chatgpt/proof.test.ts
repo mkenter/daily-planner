@@ -92,20 +92,27 @@ test('sign-out revokes an access token and retries failed secure cleanup', async
   const account = {clientId:'issued', subject:'subject', credentials:{accessToken:'access', idToken:'id', scopes:['openid'], expiresAt:Date.now()+3600000}};
   let stored = JSON.stringify({version:1, host:'e2221b11-7e08-4349-9e5e-abc165417123', active:'issued', accounts:[account]});
   let fail = true;
-  let hint = '';
+  const requests: { url: string; method: string | undefined; body: string | undefined }[] = [];
   const session = new ChatGPTSession({
     read:async()=>stored, write:async value=>{ if (fail) { fail = false; throw Error('storage'); } stored=value; },
     uuid:()=> 'e2221b11-7e08-4349-9e5e-abc165417123', crypto,
     authenticate:async()=>'', cancelAuthentication:()=>{}, verifyId:async()=>({subject:'subject'}),
     request:async (url, init)=> {
-      if (url.includes('openid-configuration')) return new Response(JSON.stringify({issuer:'https://auth.openai.com',revocation_endpoint:'https://auth.openai.com/revoke'}));
-      hint = new URLSearchParams(String(init?.body)).get('token_type_hint') ?? '';
+      requests.push({ url, method: init?.method, body: init?.body == null ? undefined : String(init.body) });
+      if (url === 'https://auth.openai.com/.well-known/openid-configuration') return new Response(JSON.stringify({issuer:'https://auth.openai.com',revocation_endpoint:'https://auth.openai.com/revoke'}));
       return new Response('', {status:200});
     },
   });
   await session.restore();
   await session.signOut();
-  assert.equal(hint, 'access_token');
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].url, 'https://auth.openai.com/.well-known/openid-configuration');
+  assert.equal(requests[1].url, 'https://auth.openai.com/revoke');
+  assert.equal(requests[1].method, 'POST');
+  const body = new URLSearchParams(requests[1].body);
+  assert.equal(body.get('token'), 'access');
+  assert.equal(body.get('token_type_hint'), 'access_token');
+  assert.equal(body.get('client_id'), 'issued');
   assert.match(session.getSnapshot().error, /Retry sign-out/);
   await session.signOut();
   assert.equal(JSON.parse(stored).accounts[0].credentials, undefined);
