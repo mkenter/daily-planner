@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { sampleTasks } from './fixtures';
+import { TaskBacklog } from './TaskBacklog';
 import { openPlannerDatabase } from './storage/database';
 import { activeIntentions, addIntention, deactivateIntention, editIntention, type IntentionDatabase } from './storage/intentions';
 import type { Intention } from './storage/contracts';
@@ -9,6 +10,7 @@ import { loadIntentions, saveAndRefresh } from './storage/intentionLifecycle';
 
 export default function App() {
   const [db, setDb] = useState<IntentionDatabase | null>(null);
+  const [databaseFailed, setDatabaseFailed] = useState(false);
   const [intentions, setIntentions] = useState<Intention[]>([]);
   const [text, setText] = useState('');
   const [editing, setEditing] = useState<string | null>(null);
@@ -24,7 +26,7 @@ export default function App() {
         if (cancelled) { await result.db.closeAsync(); return; }
         opened = result.db;
         setIntentions(result.items); setDb(result.db);
-      } catch { if (!cancelled) setError('Could not load intentions. Please restart the app.'); }
+      } catch { if (!cancelled) { setDatabaseFailed(true); setError('Could not load intentions. Please restart the app.'); } }
     })();
     return () => { cancelled = true; if (opened) void opened.closeAsync(); };
   }, []);
@@ -61,6 +63,7 @@ export default function App() {
         <Text style={styles.appName}>Daily Planner</Text><Text accessibilityRole="header" style={styles.title}>Today</Text>
         <Text style={styles.label}>Sample plan</Text>
         <View style={styles.list}>{sampleTasks.map((task) => <View key={task.id} style={styles.task}><Text style={styles.body}>{task.title}</Text>{task.optional && <Text style={styles.label}>Optional</Text>}</View>)}</View>
+        <TaskBacklog db={db} databaseFailed={databaseFailed} />
         <View style={styles.intention}>
           <Text accessibilityRole="header" style={styles.sectionTitle}>Daily intentions</Text>
           {intentions.length === 0 && <Text style={styles.label}>Add an intention for your day.</Text>}
