@@ -64,10 +64,12 @@ export function TaskBacklog({ db, databaseFailed }: { db: TaskDatabase | null; d
   const message = backlogMessage(databaseFailed ? 'failed' : loadState, items.length);
   return <View style={styles.section}>
     <Text accessibilityRole="header" style={styles.heading}>Tasks and goals</Text>
-    <TextInput accessibilityLabel={editing ? 'Edit task or goal title' : 'New task or goal'} editable={!busy} style={styles.input} value={title} onChangeText={setTitle} placeholder="Capture a task or goal" />
+    <Text style={styles.label}>Task or goal title</Text>
+    <TextInput placeholderTextColor="#596B61" accessibilityLabel={editing ? 'Edit task or goal title' : 'New task or goal'} editable={!busy} style={styles.input} value={title} onChangeText={setTitle} placeholder="Capture a task or goal" />
     <Text style={styles.label}>Type</Text>
     <View style={styles.options}>{kinds.map(option => <Pressable key={option.value} accessibilityRole="radio" accessibilityState={{ checked: kind === option.value, disabled: busy }} disabled={busy} onPress={() => { setKind(option.value); if (option.value !== 'next_action') setGoalId(null); }}><Text style={kind === option.value ? styles.selected : styles.link}>{option.label}</Text></Pressable>)}</View>
-    <TextInput accessibilityLabel="Optional due date, YYYY-MM-DD" editable={!busy} style={styles.input} value={dueDate} onChangeText={setDueDate} placeholder="Due date (optional, YYYY-MM-DD)" autoCapitalize="none" />
+    <Text style={styles.label}>Due date (optional, YYYY-MM-DD)</Text>
+    <TextInput placeholderTextColor="#596B61" accessibilityLabel="Optional due date, YYYY-MM-DD" editable={!busy} style={styles.input} value={dueDate} onChangeText={setDueDate} placeholder="Due date (optional, YYYY-MM-DD)" autoCapitalize="none" />
     {kind === 'next_action' && <View><Text style={styles.label}>Goal (optional)</Text><View style={styles.options}>
       <Pressable accessibilityRole="radio" accessibilityState={{ checked: goalId === null, disabled: busy }} disabled={busy} onPress={() => setGoalId(null)}><Text style={goalId === null ? styles.selected : styles.link}>None</Text></Pressable>
       {goals.map(goal => <Pressable key={goal.id} accessibilityRole="radio" accessibilityState={{ checked: goalId === goal.id, disabled: busy }} disabled={busy} onPress={() => setGoalId(goal.id)}><Text style={goalId === goal.id ? styles.selected : styles.link}>{goal.title}</Text></Pressable>)}

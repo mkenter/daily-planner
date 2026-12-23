@@ -76,7 +76,8 @@ export default function App() {
               <Pressable accessibilityRole="button" accessibilityLabel={`Deactivate ${item.text}`} disabled={busy} onPress={() => void deactivate(item.id)}><Text style={styles.link}>Deactivate</Text></Pressable>
             </View>
           </View>)}
-          <TextInput editable={!busy} accessibilityLabel={editing ? 'Edit intention' : 'New intention'} style={styles.input} value={text} onChangeText={setText} placeholder="Write an intention" />
+          <Text style={styles.label}>Intention</Text>
+          <TextInput placeholderTextColor="#596B61" editable={!busy} accessibilityLabel={editing ? 'Edit intention' : 'New intention'} style={styles.input} value={text} onChangeText={setText} placeholder="Write an intention" />
           <View style={styles.actions}>
             <Pressable accessibilityRole="button" disabled={!db || busy || !text.trim()} onPress={() => void save()}><Text style={styles.link}>{editing ? 'Save changes' : 'Add intention'}</Text></Pressable>
             {editing && <Pressable accessibilityRole="button" disabled={busy} onPress={() => { setEditing(null); setText(''); }}><Text style={styles.link}>Cancel</Text></Pressable>}
