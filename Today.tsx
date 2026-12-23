@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { AppState, Pressable, Text, TextInput, View } from 'react-native';
 import { fetch as expoFetch } from 'expo/fetch';
 import { chatGPTSession } from './chatgpt/android';
 import type { Requester } from './chatgpt/oauth';
@@ -13,7 +13,18 @@ export function Today({ db }: { db: TodayDatabase | null }) {
   const [error, setError] = useState('');
   const [title, setTitle] = useState(''); const [start, setStart] = useState(''); const [end, setEnd] = useState('');
   const refresh = useCallback(async () => { if (db) setState(await loadToday(db, localDate())); }, [db]);
-  useEffect(() => { void refresh().catch(() => setError('Could not load Today.')); }, [refresh]);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const update = () => {
+      void refresh().catch(() => setError('Could not load Today.'));
+      clearTimeout(timer);
+      const next = new Date(); next.setHours(24, 0, 0, 0);
+      timer = setTimeout(update, Math.max(1, next.getTime() - Date.now()));
+    };
+    update();
+    const subscription = AppState.addEventListener('change', state => { if (state === 'active') update(); });
+    return () => { clearTimeout(timer); subscription.remove(); };
+  }, [refresh]);
   async function run(work: () => Promise<void>) {
     if (!db || lock.current) return;
     lock.current = true; setBusy(true); setError('');
@@ -32,8 +43,8 @@ export function Today({ db }: { db: TodayDatabase | null }) {
     <Text accessibilityRole="header" style={{ fontSize: 19, fontWeight: '700' }}>Commitments</Text>
     {state?.commitments.length === 0 && <Text>No commitments added for today.</Text>}
     {state?.commitments.map((c, index) => <Text key={`${c.start}-${index}`}>{c.start}–{c.end} · {c.title}</Text>)}
-    <TextInput accessibilityLabel="Commitment title" placeholder="Commitment" value={title} onChangeText={setTitle} style={{ backgroundColor: 'white', padding: 10 }} />
-    <View style={{ flexDirection: 'row', gap: 8 }}><TextInput accessibilityLabel="Start time" placeholder="Start HH:MM" value={start} onChangeText={setStart} style={{ backgroundColor: 'white', padding: 10, flex: 1 }} /><TextInput accessibilityLabel="End time" placeholder="End HH:MM" value={end} onChangeText={setEnd} style={{ backgroundColor: 'white', padding: 10, flex: 1 }} /></View>
+    <TextInput editable={!busy} accessibilityLabel="Commitment title" placeholder="Commitment" value={title} onChangeText={setTitle} style={{ backgroundColor: 'white', padding: 10 }} />
+    <View style={{ flexDirection: 'row', gap: 8 }}><TextInput editable={!busy} accessibilityLabel="Start time" placeholder="Start HH:MM" value={start} onChangeText={setStart} style={{ backgroundColor: 'white', padding: 10, flex: 1 }} /><TextInput editable={!busy} accessibilityLabel="End time" placeholder="End HH:MM" value={end} onChangeText={setEnd} style={{ backgroundColor: 'white', padding: 10, flex: 1 }} /></View>
     {button('Add commitment', () => void run(async () => { await addCommitment(db!, localDate(), title, start, end); setTitle(''); setStart(''); setEnd(''); }))}
     <Text accessibilityRole="header" style={{ fontSize: 19, fontWeight: '700' }}>Today’s plan</Text>
     <Text>Requesting a draft sends your open tasks, commitments and recent decisions to ChatGPT using your plan allowance.</Text>

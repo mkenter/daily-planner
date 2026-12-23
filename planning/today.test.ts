@@ -107,3 +107,20 @@ test('a response cannot overwrite changes made while it was in flight', async ()
     assert.equal(state.commitments[0].title, 'New meeting');
   } finally { sql.close(); }
 });
+
+test('overlapping commitments count occupied time once and decision context is bounded', async () => {
+  const { db, sql } = setup();
+  try {
+    await seed(db);
+    await addCommitment(db, day, 'First', '09:00', '12:00');
+    await addCommitment(db, day, 'Second', '10:00', '13:00');
+    await db.runAsync('INSERT INTO plan_decisions VALUES (?, ?, ?, ?)', 'old', '2020-01-01', 'a', 'not_today');
+    let context: { packed: boolean; decisions: unknown[] } | undefined;
+    const ok = await generateToday(db, day, async request => { context = JSON.parse(request.input); return JSON.stringify({ items: [item('a')] }); }, signal);
+    assert.equal(ok, true);
+    assert.equal(context?.packed, false);
+    assert.deepEqual(context?.decisions, []);
+    assert.throws(() => sql.exec("UPDATE today_entries SET accepted = 2"), /Invalid today boolean/);
+    assert.throws(() => sql.exec("INSERT INTO today_entries VALUES ('2030-01-01','bad','a','reason',2,0,NULL)"), /Invalid today boolean/);
+  } finally { sql.close(); }
+});

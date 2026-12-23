@@ -29,6 +29,8 @@ const migrations = [
     id TEXT PRIMARY KEY NOT NULL, local_date TEXT NOT NULL, title TEXT NOT NULL,
     start_time TEXT NOT NULL, end_time TEXT NOT NULL
   );`,
+  `CREATE TRIGGER today_boolean_insert BEFORE INSERT ON today_entries WHEN NEW.optional NOT IN (0,1) OR NEW.accepted NOT IN (0,1) BEGIN SELECT RAISE(ABORT, 'Invalid today boolean'); END;
+  CREATE TRIGGER today_boolean_update BEFORE UPDATE ON today_entries WHEN NEW.optional NOT IN (0,1) OR NEW.accepted NOT IN (0,1) BEGIN SELECT RAISE(ABORT, 'Invalid today boolean'); END;`,
 ];
 
 export async function migrate(db: MigrationDatabase): Promise<void> {

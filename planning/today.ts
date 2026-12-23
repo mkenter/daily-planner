@@ -13,7 +13,7 @@ export async function loadToday(db: TodayDatabase, day: string): Promise<TodaySt
   const [tasks, commitments, decisions, rows] = await Promise.all([
     listTasks(db),
     db.getAllAsync<Commitment>('SELECT title, start_time AS start, end_time AS end FROM commitments WHERE local_date = ? ORDER BY start_time', day),
-    db.getAllAsync<PlanDecision>('SELECT id, local_date AS localDate, task_id AS taskId, decision FROM plan_decisions ORDER BY local_date DESC'),
+    db.getAllAsync<PlanDecision>('SELECT id, local_date AS localDate, task_id AS taskId, decision FROM plan_decisions WHERE local_date = ? ORDER BY local_date DESC', day),
     db.getAllAsync<{ entryId: string; taskId: string; whyNow: string; optional: number; accepted: number; proposedTitle: string | null }>('SELECT entry_id AS entryId, task_id AS taskId, why_now AS whyNow, optional, accepted, proposed_title AS proposedTitle FROM today_entries WHERE local_date = ? ORDER BY rowid', day),
   ]);
   return { tasks, commitments, decisions, entries: rows.map(r => ({ ...r, optional: !!r.optional, accepted: !!r.accepted, proposedTitle: r.proposedTitle ?? undefined })) };
@@ -32,10 +32,15 @@ export async function generateToday(db: TodayDatabase, day: string, provider: Dr
   const protectedEntries = swapId ? state.entries : state.entries.filter(e => e.accepted);
   const excluded = new Set(protectedEntries.map(e => e.taskId));
   const inputTasks = state.tasks.filter(t => !excluded.has(t.id));
-  const minutes = state.commitments.reduce((total, c) => {
+  const intervals = state.commitments.map(c => {
     const [sh, sm] = c.start.split(':').map(Number); const [eh, em] = c.end.split(':').map(Number);
-    return total + Math.max(0, eh * 60 + em - sh * 60 - sm);
-  }, 0);
+    return [sh * 60 + sm, eh * 60 + em] as const;
+  }).sort((a, b) => a[0] - b[0]);
+  let minutes = 0; let coveredUntil = 0;
+  for (const [start, end] of intervals) {
+    minutes += Math.max(0, end - Math.max(start, coveredUntil));
+    coveredUntil = Math.max(coveredUntil, end);
+  }
   const result = await draftToday({ today: day, tasks: inputTasks, commitments: state.commitments, decisions: state.decisions, packed: minutes >= 360 }, provider, signal);
   if (result.status !== 'ready' || signal.aborted) return false;
   const remaining = Math.max(0, 5 - protectedEntries.length + (target ? 1 : 0));
