@@ -40,12 +40,13 @@ for (const [file, fields] of Object.entries({
   });
 }
 
+function luminance(hex: string) {
+  const channels = hex.slice(1).match(/[\da-f]{2}/gi)!.map(part => parseInt(part, 16) / 255)
+    .map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
+
 test('themed input values and placeholders meet normal text contrast in both appearances', () => {
-  function luminance(hex: string) {
-    const channels = hex.slice(1).match(/[\da-f]{2}/gi)!.map(part => parseInt(part, 16) / 255)
-      .map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
-    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
-  }
   for (const [appearance, theme] of Object.entries(palettes)) {
     const input = plannerInputStyle(theme);
     for (const [text, surface] of [
@@ -57,6 +58,15 @@ test('themed input values and placeholders meet normal text contrast in both app
       const background = luminance(surface);
       assert.ok((Math.max(background, foreground) + 0.05) / (Math.min(background, foreground) + 0.05) >= 4.5,
         `${appearance}: insufficient contrast for ${text} on ${surface}`);
+    }
+  }
+});
+
+test('dividers have at least 3:1 contrast against their adjacent neutral surfaces', () => {
+  for (const { divider, background, surface, tint } of Object.values(palettes)) {
+    for (const adjacent of [background, surface, tint]) {
+      const colors = [luminance(divider), luminance(adjacent)];
+      assert.ok((Math.max(...colors) + 0.05) / (Math.min(...colors) + 0.05) >= 3);
     }
   }
 });

@@ -12,14 +12,16 @@ const statuses: { value: TaskStatus; label: string }[] = [
   { value: 'open', label: 'Open' }, { value: 'waiting', label: 'Waiting' }, { value: 'done', label: 'Done' }, { value: 'archived', label: 'Archived' },
 ];
 
-export function TaskBacklog({ db, databaseFailed, showList, capturing, onCloseCapture, onTasksChanged, onWorkingChange }: {
+export function TaskBacklog({ db, databaseFailed, showList, capturing, taskRevision, editingTask, onEdit, onTaskMenu, onCloseEditor, onTasksChanged, onWorkingChange }: {
   db: TaskDatabase | null; databaseFailed: boolean; showList: boolean; capturing: boolean;
-  onCloseCapture: () => void; onTasksChanged: () => void; onWorkingChange: (working: boolean) => void;
+  taskRevision: number; editingTask: Task | null; onEdit: (task: Task) => void; onTaskMenu: (task: Task) => void;
+  onCloseEditor: () => void; onTasksChanged: () => void; onWorkingChange: (working: boolean) => void;
 }) {
   const { colors, input } = useTheme();
   const lock = useRef(false);
   const titleInput = useRef<TextInput>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
   const [items, setItems] = useState<Task[]>([]);
   const [loadState, setLoadState] = useState<BacklogLoadState>('loading');
   const [title, setTitle] = useState('');
@@ -36,7 +38,14 @@ export function TaskBacklog({ db, databaseFailed, showList, capturing, onCloseCa
     setLoadState('loading');
     listTasks(db).then(result => { if (!cancelled) { setItems(result); setLoadState('loaded'); } }).catch(() => { if (!cancelled) setLoadState('failed'); });
     return () => { cancelled = true; };
-  }, [db]);
+  }, [db, taskRevision]);
+
+  useEffect(() => {
+    if (!editingTask) return;
+    setEditing(editingTask.id); setTitle(editingTask.title); setKind(editingTask.kind);
+    setDueDate(editingTask.dueDate ?? ''); setGoalId(editingTask.goalId);
+    setDetailsOpen(true); setError('');
+  }, [editingTask]);
 
   function reset() { setTitle(''); setKind('task'); setDueDate(''); setGoalId(null); setEditing(null); setDetailsOpen(false); }
   async function refresh() {
@@ -56,8 +65,6 @@ export function TaskBacklog({ db, databaseFailed, showList, capturing, onCloseCa
       else await addTask(db, `${Date.now()}-${Math.random().toString(36).slice(2)}`, details);
       onTasksChanged();
       closeEditor();
-      if (!showList) return;
-      try { await refresh(); } catch { setError('Saved, but the backlog could not be refreshed. Please restart the app.'); }
     } catch (e) { setError(e instanceof Error && /goal|action/i.test(e.message) ? e.message : 'Could not save. Please try again.'); }
     finally { lock.current = false; setBusy(false); onWorkingChange(false); }
   }
@@ -74,7 +81,7 @@ export function TaskBacklog({ db, databaseFailed, showList, capturing, onCloseCa
   const message = backlogMessage(databaseFailed ? 'failed' : loadState, items.length);
   function closeEditor() {
     reset(); setError('');
-    if (capturing) onCloseCapture();
+    onCloseEditor();
   }
 
   const form = <View style={layout.stack}>
@@ -101,37 +108,33 @@ export function TaskBacklog({ db, databaseFailed, showList, capturing, onCloseCa
     {!!error && <Copy accessibilityRole="alert" tone="error">{error}</Copy>}
   </View>;
 
-  const selected = items.find(item => item.id === editing);
+  const archiveCount = items.filter(item => item.status === 'archived').length;
+  const visibleItems = items.filter(item => showArchived ? item.status === 'archived' : item.status !== 'archived');
+  const selected = editingTask?.id === editing ? editingTask : null;
   return <>
     {showList && <>
       {message && <Copy accessibilityRole={message.kind === 'error' ? 'alert' : undefined} tone={message.kind === 'error' ? 'error' : 'muted'}>{message.text}</Copy>}
       {!editing && !capturing && !!error && <Copy accessibilityRole="alert" tone="error">{error}</Copy>}
-      {items.map(item => <ListRow key={item.id} title={item.title} disabled={busy}
+      {archiveCount > 0 && <Action label={showArchived ? 'Back to Inbox items' : `Archived (${archiveCount})`}
+        disabled={busy} onPress={() => setShowArchived(!showArchived)} />}
+      {!showArchived && archiveCount > 0 && !visibleItems.length && <Copy tone="muted">No active items.</Copy>}
+      {showArchived && !archiveCount && <Action label="Back to Inbox items" disabled={busy} onPress={() => setShowArchived(false)} />}
+      {visibleItems.map(item => <ListRow key={item.id} title={item.title} disabled={busy}
         subtitle={[kinds.find(k => k.value === item.kind)?.label,
-          item.status !== 'open' ? statuses.find(s => s.value === item.status)?.label : undefined,
+          item.status === 'done' ? 'Done · tap the check to reopen' : item.status !== 'open' ? statuses.find(s => s.value === item.status)?.label : undefined,
           item.dueDate && `Due ${item.dueDate}`,
           item.goalId && `Goal · ${items.find(goal => goal.id === item.goalId)?.title ?? 'Unavailable'}`].filter(Boolean).join(' · ')}
-        leading={item.status === 'open' || item.status === 'done' ? <IconAction icon={item.status === 'done' ? 'check' : 'circle'}
+        leading={item.status !== 'archived' ? <IconAction icon={item.status === 'done' ? 'check' : 'circle'}
           label={item.status === 'done' ? `Reopen ${item.title}` : `Complete ${item.title}`} checked={item.status === 'done'}
           disabled={busy} onPress={() => void changeStatus(item.id, item.status === 'done' ? 'open' : 'done')} /> : undefined}
-        onPress={() => {
-          setEditing(item.id); setTitle(item.title); setKind(item.kind); setDueDate(item.dueDate ?? '');
-          setGoalId(item.goalId); setDetailsOpen(true); setError('');
-        }} />)}
+        trailing={<IconAction icon="more" label={`Actions for ${item.title}`} disabled={busy} onPress={() => onTaskMenu(item)} />}
+        onPress={() => onEdit(item)} />)}
     </>}
     {(capturing || selected) && <Detail title={selected ? 'Edit item' : 'New task'} onClose={closeEditor} busy={busy}
       onShow={capturing ? () => titleInput.current?.focus() : undefined}
       footer={<Action primary label={selected ? 'Save changes' : 'Add to Inbox'}
         disabled={!db || busy || loadState === 'loading' || !title.trim()} onPress={() => void save()} />}>
       {form}
-      {selected && <>
-        <Copy tone="muted">Status</Copy>
-        <View style={layout.flow}>
-          {statuses.map(status => <Action key={status.value} label={status.label} accessibilityRole="radio"
-            accessibilityState={{ checked: status.value === selected.status }} disabled={busy}
-            onPress={() => { if (status.value !== selected.status) void changeStatus(selected.id, status.value); }} />)}
-        </View>
-      </>}
     </Detail>}
   </>;
 }

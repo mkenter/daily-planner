@@ -5,9 +5,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { migrate } from '../storage/migrations';
-import { addTask, listTasks } from '../storage/tasks';
+import { addTask, listTasks, setTaskStatus } from '../storage/tasks';
 import { readSources, refreshSavedSources, refreshSources, saveSources } from '../calendar/calendar';
-import { completeTodayTask, saveCommitment, decideToday, generateToday, loadToday, shouldRefreshCalendarOnOpen, createPickerLifecycle, type TodayDatabase } from './today';
+import { completeTodayTask, deletePlannerTask, saveCommitment, decideToday, generateToday, loadToday, shouldRefreshCalendarOnOpen, createPickerLifecycle, type TodayDatabase } from './today';
 
 const day = '2030-01-01';
 const signal = new AbortController().signal;
@@ -226,6 +226,14 @@ test('capture without a calendar, review a goal suggestion, and complete a kept 
     await assert.rejects(completeTodayTask(db, day, task.entryId), /no longer open/);
     assert.equal((await listTasks(db)).find(result => result.id === 'capture')?.status, 'done');
     assert.equal((await loadToday(db, day)).entries[0].accepted, true);
+    await completeTodayTask(db, day, task.entryId, false);
+    assert.equal((await listTasks(db)).find(result => result.id === 'capture')?.status, 'open');
+    await assert.rejects(completeTodayTask(db, day, task.entryId, false), /no longer done/);
+    await setTaskStatus(db, 'capture', 'waiting');
+    await completeTodayTask(db, day, task.entryId);
+    await setTaskStatus(db, 'capture', 'archived');
+    await assert.rejects(completeTodayTask(db, day, task.entryId, false), /no longer done/);
+    assert.equal((await loadToday(db, day)).entries[0].accepted, true);
     await decideToday(db, day, suggestion.entryId, 'keep');
     assert.equal((await listTasks(db)).find(result => result.goalId === 'goal')?.title, 'List three destinations');
   } finally { sql.close(); }
@@ -299,5 +307,32 @@ test('a full accepted plan avoids another provider request even with an open tas
     assert.equal(generated, false);
     assert.equal(requests, 0);
     assert.equal((await loadToday(db, day)).entries.length, 5);
+  } finally { sql.close(); }
+});
+
+
+test('deleting a goal removes its plan references and preserves linked actions, with rollback on failure', async () => {
+  const { db, sql } = setup();
+  try {
+    await seed(db);
+    await addTask(db, 'linked', { title: 'Next step', kind: 'next_action', dueDate: null, goalId: 'goal' });
+    await generateToday(db, day, response({ taskId: 'goal', reason: 'long_term', optional: true }), signal);
+    const [entry] = (await loadToday(db, day)).entries;
+    await decideToday(db, day, entry.entryId, 'keep');
+    sql.exec("CREATE TRIGGER reject_delete BEFORE DELETE ON tasks BEGIN SELECT RAISE(ABORT, 'test failure'); END");
+    await assert.rejects(deletePlannerTask(db, 'goal'), /test failure/);
+    const before = await loadToday(db, day);
+    assert.equal(before.tasks.find(task => task.id === 'linked')?.goalId, 'goal');
+    assert.equal(before.entries[0].entryId, entry.entryId);
+    assert.equal(before.decisions[0].taskId, 'goal');
+
+    sql.exec('DROP TRIGGER reject_delete');
+    await deletePlannerTask(db, 'goal');
+    const after = await loadToday(db, day);
+    assert.equal(after.tasks.some(task => task.id === 'goal'), false);
+    assert.equal(after.tasks.find(task => task.id === 'linked')?.goalId, null);
+    assert.deepEqual(after.entries, []);
+    assert.deepEqual(after.decisions, []);
+    assert.deepEqual(sql.prepare('PRAGMA foreign_key_check').all(), []);
   } finally { sql.close(); }
 });

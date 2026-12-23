@@ -4,24 +4,27 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import * as SecureStore from 'expo-secure-store';
 import { readSources } from './calendar/calendar';
 import { Today } from './Today';
-import type { TodayDatabase } from './planning/today';
+import { deletePlannerTask, type TodayDatabase } from './planning/today';
+import { TaskActions } from './TaskActions';
+import { setTaskStatus } from './storage/tasks';
 import { TaskBacklog } from './TaskBacklog';
 import { ChatGPTSettings, useChatGPT } from './ChatGPTSettings';
 import { chatGPTSession } from './chatgpt/android';
 import { Action, AppBar, Copy, Detail, Glyph, IconAction, ListRow, layout, useTheme } from './ui';
 import { openPlannerDatabase } from './storage/database';
 import { activeIntentions, addIntention, deactivateIntention, editIntention, type IntentionDatabase } from './storage/intentions';
-import type { Intention } from './storage/contracts';
+import type { Intention, Task, TaskStatus } from './storage/contracts';
 import { loadIntentions, saveAndRefresh } from './storage/intentionLifecycle';
 
 import { backDestination, destinations, shouldWelcome, type Destination } from './navigation';
 
 const welcomeKey = 'daily-planner.welcome.v1';
-type SettingsPage = 'Calendar' | 'ChatGPT' | 'Intentions';
+type SettingsPage = 'Calendar' | 'ChatGPT';
 
 export default function App() {
   const { colors, dark, input } = useTheme();
   const scroll = useRef<ScrollView>(null);
+  const intentionInput = useRef<TextInput>(null);
   const [page, setPage] = useState<Destination>('Today');
   const [settingsPage, setSettingsPage] = useState<SettingsPage | null>(null);
   const [capturing, setCapturing] = useState(false);
@@ -31,6 +34,11 @@ export default function App() {
   const session = useChatGPT();
   const [working, setWorking] = useState(false);
   const [showIntentionForm, setShowIntentionForm] = useState(false);
+  const [intentionsOpen, setIntentionsOpen] = useState(false);
+  const [taskMenu, setTaskMenu] = useState<Task | null>(null);
+  const [taskError, setTaskError] = useState('');
+  const [taskEditor, setTaskEditor] = useState<Task | null>(null);
+  const taskMutation = useRef(false);
 
   useEffect(() => { void chatGPTSession.restore(); }, []);
 
@@ -75,10 +83,10 @@ export default function App() {
     ]).then(([dismissed, file, sources, rows]) => {
       if (!active) return;
       checkedWelcome.current = true;
-      setWelcome(shouldWelcome(dismissed !== null, !!rows[0]?.existing, !!file || sources.length > 0 || !!session.active));
+      setWelcome(shouldWelcome(dismissed !== null, !!rows[0]?.existing, !!file || sources.length > 0 || session.connected));
     }).catch(() => { if (active) checkedWelcome.current = true; });
     return () => { active = false; };
-  }, [db, session.ready, session.error, session.active]);
+  }, [db, session.ready, session.error, session.connected]);
 
   useEffect(() => {
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -97,6 +105,39 @@ export default function App() {
     void SecureStore.setItemAsync(welcomeKey, 'seen').catch(() => {});
   }
 
+  function resetIntentionForm() {
+    setText(''); setEditing(null); setShowIntentionForm(false); setError('');
+  }
+
+  function openIntentions(add: boolean) {
+    resetIntentionForm();
+    setShowIntentionForm(add);
+    setIntentionsOpen(true);
+  }
+
+  function openTaskMenu(task: Task) {
+    setTaskError('');
+    setTaskMenu(task);
+  }
+
+  async function updateTaskFromMenu(status?: TaskStatus) {
+    if (!db || !taskMenu || working || taskMutation.current) return;
+    taskMutation.current = true;
+    setWorking(true);
+    setTaskError('');
+    try {
+      if (status) await setTaskStatus(db, taskMenu.id, status);
+      else await deletePlannerTask(db, taskMenu.id);
+      setTaskMenu(null);
+      setTaskRevision(revision => revision + 1);
+    } catch {
+      setTaskError(status ? 'Could not change the status. Try again.' : 'Could not delete this item. Try again.');
+    } finally {
+      taskMutation.current = false;
+      setWorking(false);
+    }
+  }
+
   async function save() {
     const value = text.trim();
     if (!db || !value || busy || working) return;
@@ -104,7 +145,7 @@ export default function App() {
     try {
       const result = await saveAndRefresh(
         () => editing ? editIntention(db, editing, value) : addIntention(db, `${Date.now()}-${Math.random().toString(36).slice(2)}`, value),
-        () => { setText(''); setEditing(null); setShowIntentionForm(false); },
+        resetIntentionForm,
         async () => { setIntentions(await activeIntentions(db)); },
       );
       if (result === 'save-failed') setError('Could not save the intention. Please try again.');
@@ -118,7 +159,7 @@ export default function App() {
     try {
       await deactivateIntention(db, id);
       setIntentions(await activeIntentions(db));
-      if (editing === id) { setEditing(null); setText(''); setShowIntentionForm(false); }
+      if (editing === id) resetIntentionForm();
     } catch { setError('Could not deactivate the intention. Please try again.'); }
     finally { setBusy(false); setWorking(false); }
   }
@@ -133,16 +174,18 @@ export default function App() {
             contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 92 }}>
             {databaseFailed && <Copy accessibilityRole="alert" tone="error">{error}</Copy>}
             <Today db={db} page={page} intentions={intentions} taskRevision={taskRevision} calendarOpen={settingsPage === 'Calendar'}
+              onTaskMenu={openTaskMenu} onIntentions={openIntentions}
               onCloseCalendar={() => setSettingsPage(null)}
               onSettings={() => { navigate('Settings'); setSettingsPage('ChatGPT'); }}
               working={working} onWorkingChange={setWorking} />
-            {(page === 'Inbox' || capturing) && <TaskBacklog db={db} databaseFailed={databaseFailed} showList={page === 'Inbox'}
-              capturing={capturing} onCloseCapture={() => setCapturing(false)}
+            {(page === 'Inbox' || capturing || taskEditor) && <TaskBacklog db={db} databaseFailed={databaseFailed} showList={page === 'Inbox'}
+              capturing={capturing} taskRevision={taskRevision} editingTask={taskEditor}
+              onEdit={setTaskEditor} onTaskMenu={openTaskMenu}
+              onCloseEditor={() => { setCapturing(false); setTaskEditor(null); }}
               onTasksChanged={() => setTaskRevision(revision => revision + 1)} onWorkingChange={setWorking} />}
             {page === 'Settings' && <>
               <ListRow title="Calendar" subtitle="Proton Calendar and ICS files" icon="calendar" onPress={() => setSettingsPage('Calendar')} />
               <ListRow title="ChatGPT" subtitle={session.connected ? 'Connected' : 'Connect for AI drafts'} icon="account" onPress={() => setSettingsPage('ChatGPT')} />
-              <ListRow title="Daily intentions" icon="intention" onPress={() => setSettingsPage('Intentions')} />
             </>}
           </ScrollView>
           {page !== 'Settings' && db && <View style={{ position: 'absolute', bottom: 12, right: 16 }}>
@@ -164,18 +207,23 @@ export default function App() {
         {settingsPage === 'ChatGPT' && <Detail title="ChatGPT" onClose={() => setSettingsPage(null)} busy={working}>
           <ChatGPTSettings disabled={working} />
         </Detail>}
-        {settingsPage === 'Intentions' && <Detail title="Daily intentions" onClose={() => setSettingsPage(null)} busy={working}>
+        {taskMenu && <TaskActions key={taskMenu.id} task={taskMenu} busy={working} error={taskError}
+          onClose={() => setTaskMenu(null)} onEdit={() => { setTaskEditor(taskMenu); setTaskMenu(null); }}
+          onStatus={status => void updateTaskFromMenu(status)} onDelete={() => void updateTaskFromMenu()} />}
+        {intentionsOpen && <Detail title="Daily intentions" onClose={() => { resetIntentionForm(); setIntentionsOpen(false); }} busy={working}
+          onShow={showIntentionForm ? () => intentionInput.current?.focus() : undefined}>
+          {intentions.length === 0 && <Copy tone="muted">Choose something to keep in mind today.</Copy>}
           {intentions.map(item => <View key={item.id}>
             <ListRow title={item.text} disabled={working} onPress={() => { setEditing(item.id); setText(item.text); setShowIntentionForm(true); }} />
             {editing === item.id && <Action label="Deactivate" disabled={working} onPress={() => void deactivate(item.id)} />}
           </View>)}
           {showIntentionForm ? <View style={layout.stack}>
             <Copy>Intention</Copy>
-            <TextInput placeholderTextColor={colors.muted} editable={!busy} accessibilityLabel="Intention" style={input}
+            <TextInput placeholderTextColor={colors.muted} editable={!busy} accessibilityLabel="Intention" style={input} ref={intentionInput}
               value={text} onChangeText={setText} placeholder="Write an intention" />
             <View style={layout.flow}>
               <Action primary label={editing ? 'Save changes' : 'Add intention'} disabled={!db || working || !text.trim()} onPress={() => void save()} />
-              <Action label="Cancel" disabled={busy} onPress={() => { setEditing(null); setText(''); setShowIntentionForm(false); }} />
+              <Action label="Cancel" disabled={busy} onPress={resetIntentionForm} />
             </View>
           </View> : <Action label="Add intention" disabled={!db || busy} onPress={() => setShowIntentionForm(true)} />}
           {!databaseFailed && !!error && <Copy tone="error" accessibilityRole="alert">{error}</Copy>}

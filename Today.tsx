@@ -11,10 +11,10 @@ import { createPlannerProvider } from './planning/provider';
 import { saveCommitment, automaticRefresh, completeTodayTask, decideToday, generateToday, isPackedDay, loadToday, localDate, maxTodayEntries, runTodayAction, shouldRefreshCalendarOnOpen, createPickerLifecycle, type TodayDatabase, type TodayState } from './planning/today';
 
 import { useChatGPT } from './ChatGPTSettings';
-import type { Intention } from './storage/contracts';
-import { Action, Copy, Detail, Glyph, IconAction, ListRow, Section, layout, useTheme } from './ui';
+import type { Intention, Task } from './storage/contracts';
+import { Action, Copy, Detail, IconAction, ListRow, Section, layout, useTheme } from './ui';
 
-export function Today({ db, page, intentions, taskRevision, calendarOpen, onCloseCalendar, onSettings, working, onWorkingChange }: {
+export function Today({ db, page, intentions, taskRevision, calendarOpen, onCloseCalendar, onSettings, onTaskMenu, onIntentions, working, onWorkingChange }: {
   db: TodayDatabase | null;
   page: 'Today' | 'Inbox' | 'Settings';
   intentions: Intention[];
@@ -22,6 +22,8 @@ export function Today({ db, page, intentions, taskRevision, calendarOpen, onClos
   calendarOpen: boolean;
   onCloseCalendar: () => void;
   onSettings: () => void;
+  onTaskMenu: (task: Task) => void;
+  onIntentions: (add: boolean) => void;
   working: boolean;
   onWorkingChange: (working: boolean) => void;
 }) {
@@ -205,6 +207,7 @@ export function Today({ db, page, intentions, taskRevision, calendarOpen, onClos
   if (page !== 'Today') return null;
 
   const accepted = state?.entries.filter(entry => entry.accepted) ?? [];
+  const visibleAccepted = accepted.filter(entry => state?.tasks.find(task => task.id === entry.taskId)?.status !== 'archived');
   const review = state?.entries.filter(entry => !entry.accepted) ?? [];
   const selectedSuggestion = review.find(entry => entry.entryId === reviewId);
   const suggestedTask = state?.tasks.find(task => task.id === selectedSuggestion?.taskId);
@@ -221,16 +224,18 @@ export function Today({ db, page, intentions, taskRevision, calendarOpen, onClos
     <Copy tone="muted">{date.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</Copy>
     <Section title="Plan">
       {!state && !error && <Copy tone="muted">Loading your plan…</Copy>}
-      {state && !hasOpenTasks && !accepted.length && !review.length &&
+      {state && !hasOpenTasks && !visibleAccepted.length && !review.length &&
         <Copy tone="muted">Tap + to capture a task.</Copy>}
-      {accepted.map(entry => {
+      {visibleAccepted.map(entry => {
         const task = state?.tasks.find(item => item.id === entry.taskId);
         const done = task?.status === 'done';
         return <ListRow key={entry.entryId} title={task?.title ?? 'Unavailable task'}
-          subtitle={done ? 'Done' : task?.status === 'waiting' ? 'Waiting' : task?.status === 'archived' ? 'Archived' : undefined}
-          leading={task?.status === 'open' ? <IconAction icon="circle" label={`Complete ${task.title}`}
-            checked={false} disabled={busy} onPress={() => void run(() => completeTodayTask(db!, day, entry.entryId))} />
-            : done ? <View style={{ width: 48 }}><Glyph name="check" /></View> : undefined} />;
+          subtitle={done ? 'Done · tap the check to reopen' : task?.status === 'waiting' ? 'Waiting' : undefined}
+          leading={task && <IconAction icon={done ? 'check' : 'circle'}
+            label={done ? `Reopen ${task.title}` : `Complete ${task.title}`} checked={done}
+            disabled={working} onPress={() => void run(() => completeTodayTask(db!, day, entry.entryId, !done))} />}
+          trailing={task && <IconAction icon="more" label={`Actions for ${task.title}`}
+            disabled={working} onPress={() => onTaskMenu(task)} />} />;
       })}
       {review.length > 0 && <Copy tone="heading" accessibilityRole="header">Suggestions</Copy>}
       {review.map(entry => {
@@ -239,7 +244,7 @@ export function Today({ db, page, intentions, taskRevision, calendarOpen, onClos
           subtitle={entry.proposedTitle ? `Next action for ${task?.title ?? 'goal'}` : entry.whyNow}
           onPress={() => setReviewId(entry.entryId)} />;
       })}
-      {hasOpenTasks && !hasDraftCandidates && !accepted.length && !review.length &&
+      {hasOpenTasks && !hasDraftCandidates && !visibleAccepted.length && !review.length &&
         <Copy tone="muted">No more tasks to plan today.</Copy>}
       {!!(error || draftMessage) && <Copy tone={error ? 'error' : 'muted'} accessibilityLiveRegion="polite">{error || draftMessage}</Copy>}
       {packed && <>
@@ -252,9 +257,13 @@ export function Today({ db, page, intentions, taskRevision, calendarOpen, onClos
         {canDraft && <Copy tone="muted">Drafting shares open tasks, busy times and planning decisions with ChatGPT.</Copy>}
       </View>}
     </Section>
-    {intentions.length > 0 && <Section title={intentions.length > 1 ? 'Intentions' : 'Intention'}>
+    <Section title="Intentions">
       {intentions.slice(0, 2).map(item => <Copy key={item.id}>{item.text}</Copy>)}
-    </Section>}
+      <View style={layout.flow}>
+        {button('Add intention', () => onIntentions(true))}
+        {intentions.length > 0 && button('Manage intentions', () => onIntentions(false))}
+      </View>
+    </Section>
     <Section title="Availability">
       {!!calendarStatus && <Copy tone="muted">{calendarStatus}</Copy>}
       {busyTimes.map(interval => <ListRow key={interval.start} title={interval.start === '00:00' && interval.end === '24:00' ? 'All day · Busy' : `${interval.start}–${interval.end} · Busy`} />)}

@@ -148,13 +148,23 @@ export async function saveCommitment(db: TodayDatabase, day: string, title: stri
   await db.runAsync('INSERT INTO commitments (id, local_date, title, start_time, end_time) VALUES (?, ?, ?, ?, ?)', id(), day, title.trim(), start, end);
 }
 
-export async function completeTodayTask(db: TodayDatabase, day: string, entryId: string): Promise<void> {
+export async function completeTodayTask(db: TodayDatabase, day: string, entryId: string, completed = true): Promise<void> {
   await transaction(db, async () => {
     const { entries, tasks } = await loadToday(db, day);
     const entry = entries.find(item => item.entryId === entryId && item.accepted);
-    if (!entry || !tasks.some(task => task.id === entry.taskId && task.status === 'open')) {
-      throw new Error('This task is no longer open in your plan.');
+    const task = entry && tasks.find(item => item.id === entry.taskId);
+    if (!task || (completed ? task.status !== 'open' && task.status !== 'waiting' : task.status !== 'done')) {
+      throw new Error(completed ? 'This task is no longer open in your plan.' : 'This task is no longer done in your plan.');
     }
-    await setTaskStatus(db, entry.taskId, 'done');
+    await setTaskStatus(db, task.id, completed ? 'done' : 'open');
+  });
+}
+
+export async function deletePlannerTask(db: TodayDatabase, taskId: string): Promise<void> {
+  await transaction(db, async () => {
+    await db.runAsync('UPDATE tasks SET goal_id = NULL WHERE goal_id = ?', taskId);
+    await db.runAsync('DELETE FROM today_entries WHERE task_id = ?', taskId);
+    await db.runAsync('DELETE FROM plan_decisions WHERE task_id = ?', taskId);
+    await db.runAsync('DELETE FROM tasks WHERE id = ?', taskId);
   });
 }

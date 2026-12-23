@@ -50,7 +50,7 @@ export function Action({ label, primary, ...props }: Omit<ComponentProps<typeof 
   </Pressable>;
 }
 
-const glyphs = { Today: '', Inbox: '', Settings: '⚙', add: '+', back: '‹', next: '›', check: '✓', circle: '○', calendar: '', account: '◎', intention: '✦' };
+const glyphs = { Today: '', Inbox: '', Settings: '⚙', add: '+', back: '‹', next: '›', check: '✓', circle: '○', calendar: '', account: '◎', intention: '✦', more: '⋮' };
 
 export function Glyph({ name, color }: { name: keyof typeof glyphs; color?: string }) {
   const { colors } = useTheme();
@@ -117,8 +117,8 @@ export function Detail({ title, onClose, busy, children, footer, onShow }: {
   </Modal>;
 }
 
-export function ListRow({ title, subtitle, icon, onPress, disabled, leading }: {
-  title: string; subtitle?: string; icon?: keyof typeof glyphs; onPress?: () => void; disabled?: boolean; leading?: React.ReactNode;
+export function ListRow({ title, subtitle, icon, onPress, disabled, leading, trailing }: {
+  title: string; subtitle?: string; icon?: keyof typeof glyphs; onPress?: () => void; disabled?: boolean; leading?: React.ReactNode; trailing?: React.ReactNode;
 }) {
   const { colors } = useTheme();
   const [focused, setFocused] = useState(false);
@@ -137,5 +137,6 @@ export function ListRow({ title, subtitle, icon, onPress, disabled, leading }: {
       onBlur={() => setFocused(false)} android_ripple={{ color: colors.tint }} style={[row, { flex: 1, backgroundColor: focused ? colors.tint : 'transparent' }]}>
       {content}
     </Pressable> : <View style={[row, { flex: 1 }]}>{content}</View>}
+    {trailing}
   </View>;
 }
