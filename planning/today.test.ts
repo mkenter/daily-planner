@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { migrate } from '../storage/migrations';
 import { addTask } from '../storage/tasks';
-import { addCommitment, decideToday, generateToday, loadToday, shouldRefreshCalendarOnOpen, type TodayDatabase } from './today';
+import { addCommitment, decideToday, generateToday, loadToday, shouldRefreshCalendarOnOpen, createPickerLifecycle, type TodayDatabase } from './today';
 
 const day = '2030-01-01';
 const signal = new AbortController().signal;
@@ -156,4 +156,18 @@ test('calendar refreshes when the user reopens the app, not on transient or inte
   assert.equal(shouldRefreshCalendarOnOpen('background', 'active', true), false);
   assert.equal(shouldRefreshCalendarOnOpen('inactive', 'active', false), false);
   assert.equal(shouldRefreshCalendarOnOpen('active', 'background', false), false);
+});
+
+test('picker lifecycle consumes its return regardless of result and active event order', () => {
+  for (const resultFirst of [true, false]) {
+    const picker = createPickerLifecycle(); picker.start();
+    assert.equal(picker.transition('background'), true);
+    if (resultFirst) picker.finish('background');
+    assert.equal(picker.transition('active'), true);
+    if (!resultFirst) picker.finish('active');
+    assert.equal(picker.transition('background'), false);
+    assert.equal(picker.transition('active'), false);
+  }
+  const failed = createPickerLifecycle(); failed.start(); failed.finish('active');
+  assert.equal(failed.transition('background'), false);
 });

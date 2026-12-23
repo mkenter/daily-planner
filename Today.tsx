@@ -8,7 +8,7 @@ import { readSources, saveSources, refreshSources, validateUrl, parseBusy, merge
 import { chatGPTSession } from './chatgpt/android';
 import type { Requester } from './chatgpt/oauth';
 import { createPlannerProvider } from './planning/provider';
-import { addCommitment, automaticRefresh, decideToday, generateToday, loadToday, localDate, shouldRefreshCalendarOnOpen, type TodayDatabase, type TodayState } from './planning/today';
+import { addCommitment, automaticRefresh, decideToday, generateToday, loadToday, localDate, shouldRefreshCalendarOnOpen, createPickerLifecycle, type TodayDatabase, type TodayState } from './planning/today';
 
 export function Today({ db }: { db: TodayDatabase | null }) {
   const [state, setState] = useState<TodayState | null>(null);
@@ -21,7 +21,7 @@ export function Today({ db }: { db: TodayDatabase | null }) {
   const [sourceIds, setSourceIds] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
-  const pickingCalendarFile = useRef(false);
+  const pickerLifecycle = useRef(createPickerLifecycle());
   const [error, setError] = useState('');
   const [title, setTitle] = useState(''); const [start, setStart] = useState(''); const [end, setEnd] = useState('');
   const refresh = useCallback(async () => { if (db) setState(await loadToday(db, localDate())); }, [db]);
@@ -58,7 +58,7 @@ export function Today({ db }: { db: TodayDatabase | null }) {
     };
     update();
     const subscription = AppState.addEventListener('change', state => {
-      const reopened = shouldRefreshCalendarOnOpen(previousState, state, pickingCalendarFile.current);
+      const reopened = shouldRefreshCalendarOnOpen(previousState, state, pickerLifecycle.current.transition(state));
       previousState = state;
       if (state === 'active') {
         if (refreshedDay !== localDate() || reopened) update();
@@ -86,10 +86,10 @@ export function Today({ db }: { db: TodayDatabase | null }) {
     <Text>Proton Calendar sharing links require a paid Proton plan. Create a limited-view link in Proton Calendar settings (proton.me/support/share-calendar-via-link). Anyone with the link can view availability: keep it private and revoke it in Proton when needed. Updates can take up to eight hours.</Text>
     <Text>If sharing links are unavailable, export a read-only ICS file from Proton Calendar and import it here. File imports are a snapshot for today; import again for updates or another day.</Text>
     {button('Import read-only ICS file', () => void run(async () => {
-      pickingCalendarFile.current = true;
+      pickerLifecycle.current.start();
       let selection: Awaited<ReturnType<typeof DocumentPicker.getDocumentAsync>>;
       try { selection = await DocumentPicker.getDocumentAsync({ type: ['text/calendar', 'text/plain', 'application/octet-stream'], copyToCacheDirectory: true }); }
-      finally { pickingCalendarFile.current = false; }
+      finally { pickerLifecycle.current.finish(AppState.currentState); }
       if (selection.canceled) return;
       const file = new File(selection.assets[0].uri);
       let intervals;

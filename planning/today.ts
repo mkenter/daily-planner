@@ -7,6 +7,30 @@ export function shouldRefreshCalendarOnOpen(previous: string | null, next: strin
   return previous === 'background' && next === 'active' && !internalFlow;
 }
 
+// A picker result can arrive before its corresponding active event.
+export function createPickerLifecycle() {
+  let pending = false;
+  let background = false;
+  let settled = false;
+  return {
+    start() { pending = true; background = false; settled = false; },
+    finish(currentState: string | null) {
+      settled = true;
+      if (!background && currentState !== 'background') pending = false;
+    },
+    transition(state: string): boolean {
+      if (!pending) return false;
+      if (state === 'background') background = true;
+      if (state === 'active' && background) {
+        if (settled) pending = false;
+        else background = false;
+        return true;
+      }
+      return pending;
+    },
+  };
+}
+
 export const todayLoadError = 'Could not load Today.';
 export async function automaticRefresh(refresh: () => Promise<void>, setError: (update: (current: string) => string) => void): Promise<void> {
   try {
