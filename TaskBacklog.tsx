@@ -12,8 +12,8 @@ const statuses: { value: TaskStatus; label: string }[] = [
   { value: 'open', label: 'Open' }, { value: 'waiting', label: 'Waiting' }, { value: 'done', label: 'Done' }, { value: 'archived', label: 'Archived' },
 ];
 
-export function TaskBacklog({ db, databaseFailed, showList, capturing, taskRevision, editingTask, onEdit, onTaskMenu, onCloseEditor, onTasksChanged, onWorkingChange }: {
-  db: TaskDatabase | null; databaseFailed: boolean; showList: boolean; capturing: boolean;
+export function TaskBacklog({ db, databaseFailed, showList, showArchived, onOpenArchive, capturing, taskRevision, editingTask, onEdit, onTaskMenu, onCloseEditor, onTasksChanged, onWorkingChange }: {
+  db: TaskDatabase | null; databaseFailed: boolean; showList: boolean; showArchived: boolean; onOpenArchive: () => void; capturing: boolean;
   taskRevision: number; editingTask: Task | null; onEdit: (task: Task) => void; onTaskMenu: (task: Task) => void;
   onCloseEditor: () => void; onTasksChanged: () => void; onWorkingChange: (working: boolean) => void;
 }) {
@@ -21,7 +21,6 @@ export function TaskBacklog({ db, databaseFailed, showList, capturing, taskRevis
   const lock = useRef(false);
   const titleInput = useRef<TextInput>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const [showArchived, setShowArchived] = useState(false);
   const [items, setItems] = useState<Task[]>([]);
   const [loadState, setLoadState] = useState<BacklogLoadState>('loading');
   const [title, setTitle] = useState('');
@@ -113,12 +112,12 @@ export function TaskBacklog({ db, databaseFailed, showList, capturing, taskRevis
   const selected = editingTask?.id === editing ? editingTask : null;
   return <>
     {showList && <>
-      {message && <Copy accessibilityRole={message.kind === 'error' ? 'alert' : undefined} tone={message.kind === 'error' ? 'error' : 'muted'}>{message.text}</Copy>}
+      {message && (!showArchived || message.kind === 'error' || loadState === 'loading') && <Copy accessibilityRole={message.kind === 'error' ? 'alert' : undefined} tone={message.kind === 'error' ? 'error' : 'muted'}>{message.text}</Copy>}
       {!editing && !capturing && !!error && <Copy accessibilityRole="alert" tone="error">{error}</Copy>}
-      {archiveCount > 0 && <Action label={showArchived ? 'Back to Inbox items' : `Archived (${archiveCount})`}
-        disabled={busy} onPress={() => setShowArchived(!showArchived)} />}
+      {!showArchived && archiveCount > 0 && <ListRow title={`Archived (${archiveCount})`}
+        disabled={busy} onPress={onOpenArchive} />}
       {!showArchived && archiveCount > 0 && !visibleItems.length && <Copy tone="muted">No active items.</Copy>}
-      {showArchived && !archiveCount && <Action label="Back to Inbox items" disabled={busy} onPress={() => setShowArchived(false)} />}
+      {showArchived && loadState === 'loaded' && !archiveCount && <Copy tone="muted">No archived items.</Copy>}
       {visibleItems.map(item => <ListRow key={item.id} title={item.title} disabled={busy}
         subtitle={[kinds.find(k => k.value === item.kind)?.label,
           item.status === 'done' ? 'Done · tap the check to reopen' : item.status !== 'open' ? statuses.find(s => s.value === item.status)?.label : undefined,

@@ -16,7 +16,7 @@ import { activeIntentions, addIntention, deactivateIntention, editIntention, typ
 import type { Intention, Task, TaskStatus } from './storage/contracts';
 import { loadIntentions, saveAndRefresh } from './storage/intentionLifecycle';
 
-import { backDestination, destinations, shouldWelcome, type Destination } from './navigation';
+import { backDestination, destinations, shouldWelcome, type PlannerScreen } from './navigation';
 
 const welcomeKey = 'daily-planner.welcome.v1';
 type SettingsPage = 'Calendar' | 'ChatGPT';
@@ -25,7 +25,9 @@ export default function App() {
   const { colors, dark, input } = useTheme();
   const scroll = useRef<ScrollView>(null);
   const intentionInput = useRef<TextInput>(null);
-  const [page, setPage] = useState<Destination>('Today');
+  const [page, setPage] = useState<PlannerScreen>('Today');
+  const showArchived = page === 'Archived';
+  const destination = showArchived ? 'Inbox' : page;
   const [settingsPage, setSettingsPage] = useState<SettingsPage | null>(null);
   const [capturing, setCapturing] = useState(false);
   const [taskRevision, setTaskRevision] = useState(0);
@@ -42,7 +44,7 @@ export default function App() {
 
   useEffect(() => { void chatGPTSession.restore(); }, []);
 
-  function navigate(next: Destination) {
+  function navigate(next: PlannerScreen) {
     setPage(next);
     scroll.current?.scrollTo({ y: 0, animated: false });
   }
@@ -168,17 +170,17 @@ export default function App() {
     <SafeAreaProvider>
       <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
         <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
-        <AppBar title={page} />
+        <AppBar title={page} onBack={showArchived ? () => navigate('Inbox') : undefined} busy={working} />
         <View style={{ flex: 1 }}>
           <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" style={{ flex: 1 }}
             contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 92 }}>
             {databaseFailed && <Copy accessibilityRole="alert" tone="error">{error}</Copy>}
-            <Today db={db} page={page} intentions={intentions} taskRevision={taskRevision} calendarOpen={settingsPage === 'Calendar'}
+            <Today db={db} page={destination} intentions={intentions} taskRevision={taskRevision} calendarOpen={settingsPage === 'Calendar'}
               onTaskMenu={openTaskMenu} onIntentions={openIntentions}
               onCloseCalendar={() => setSettingsPage(null)}
               onSettings={() => { navigate('Settings'); setSettingsPage('ChatGPT'); }}
               working={working} onWorkingChange={setWorking} />
-            {(page === 'Inbox' || capturing || taskEditor) && <TaskBacklog db={db} databaseFailed={databaseFailed} showList={page === 'Inbox'}
+            {(destination === 'Inbox' || capturing || taskEditor) && <TaskBacklog db={db} databaseFailed={databaseFailed} showList={destination === 'Inbox'} showArchived={showArchived} onOpenArchive={() => navigate('Archived')}
               capturing={capturing} taskRevision={taskRevision} editingTask={taskEditor}
               onEdit={setTaskEditor} onTaskMenu={openTaskMenu}
               onCloseEditor={() => { setCapturing(false); setTaskEditor(null); }}
@@ -188,19 +190,19 @@ export default function App() {
               <ListRow title="ChatGPT" subtitle={session.connected ? 'Connected' : 'Connect for AI drafts'} icon="account" onPress={() => setSettingsPage('ChatGPT')} />
             </>}
           </ScrollView>
-          {page !== 'Settings' && db && <View style={{ position: 'absolute', bottom: 12, right: 16 }}>
+          {destination !== 'Settings' && !showArchived && db && <View style={{ position: 'absolute', bottom: 12, right: 16 }}>
             <IconAction filled icon="add" label="Add a task" disabled={working || welcome} onPress={() => setCapturing(true)} />
           </View>}
         </View>
         <View style={{ borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.divider, backgroundColor: colors.surface }}>
           <View style={{ flexDirection: 'row' }}>
-            {destinations.map(destination => <Pressable key={destination} accessibilityRole="tab"
-              accessibilityState={{ selected: page === destination, disabled: working }} disabled={working}
-              onPress={() => { if (destination !== page) navigate(destination); }} android_ripple={{ color: colors.tint }}
+            {destinations.map(tab => <Pressable key={tab} accessibilityRole="tab"
+              accessibilityState={{ selected: destination === tab, disabled: working }} disabled={working}
+              onPress={() => { if (tab !== page) navigate(tab); }} android_ripple={{ color: colors.tint }}
               style={{ flex: 1, minHeight: 60, alignItems: 'center', justifyContent: 'center', padding: 4,
-                borderTopWidth: 2, borderColor: page === destination ? colors.accent : 'transparent' }}>
-              <Glyph name={destination} color={page === destination ? colors.accent : colors.muted} />
-              <Copy style={{ textAlign: 'center', fontSize: 13, fontWeight: page === destination ? '700' : '500' }}>{destination}</Copy>
+                borderTopWidth: 2, borderColor: destination === tab ? colors.accent : 'transparent' }}>
+              <Glyph name={tab} color={destination === tab ? colors.accent : colors.muted} />
+              <Copy style={{ textAlign: 'center', fontSize: 13, fontWeight: destination === tab ? '700' : '500' }}>{tab}</Copy>
             </Pressable>)}
           </View>
         </View>

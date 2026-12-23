@@ -1,7 +1,10 @@
 export const destinations = ['Today', 'Inbox', 'Settings'] as const;
 export type Destination = typeof destinations[number];
 
-export function backDestination(page: Destination): Destination | null {
+export type PlannerScreen = Destination | 'Archived';
+
+export function backDestination(page: PlannerScreen): Destination | null {
+  if (page === 'Archived') return 'Inbox';
   return page === 'Today' ? null : 'Today';
 }
 
