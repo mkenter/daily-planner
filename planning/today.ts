@@ -2,6 +2,11 @@ import type { PlanDecision, Task } from '../storage/contracts';
 import { listTasks, type TaskDatabase } from '../storage/tasks';
 import { draftToday, type Commitment, type DraftItem, type DraftProvider } from './draft';
 
+// Reopening from the background is an app open; transient inactive states are not.
+export function shouldRefreshCalendarOnOpen(previous: string | null, next: string, internalFlow: boolean): boolean {
+  return previous === 'background' && next === 'active' && !internalFlow;
+}
+
 export const todayLoadError = 'Could not load Today.';
 export async function automaticRefresh(refresh: () => Promise<void>, setError: (update: (current: string) => string) => void): Promise<void> {
   try {

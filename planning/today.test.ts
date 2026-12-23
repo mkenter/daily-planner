@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { migrate } from '../storage/migrations';
 import { addTask } from '../storage/tasks';
-import { addCommitment, decideToday, generateToday, loadToday, type TodayDatabase } from './today';
+import { addCommitment, decideToday, generateToday, loadToday, shouldRefreshCalendarOnOpen, type TodayDatabase } from './today';
 
 const day = '2030-01-01';
 const signal = new AbortController().signal;
@@ -149,4 +149,11 @@ test('calendar busy time affects capacity and is sent only as anonymous interval
     assert.equal(input.commitments, undefined);
     assert.deepEqual((await loadToday(db, day)).commitments.map(c => ({ ...c })), [{ title: 'Manual', start: '09:00', end: '10:00' }]);
   } finally { sql.close(); }
+});
+
+test('calendar refreshes when the user reopens the app, not on transient or internal transitions', () => {
+  assert.equal(shouldRefreshCalendarOnOpen('background', 'active', false), true);
+  assert.equal(shouldRefreshCalendarOnOpen('background', 'active', true), false);
+  assert.equal(shouldRefreshCalendarOnOpen('inactive', 'active', false), false);
+  assert.equal(shouldRefreshCalendarOnOpen('active', 'background', false), false);
 });
