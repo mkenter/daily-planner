@@ -4,11 +4,11 @@ import { fetch as expoFetch } from 'expo/fetch';
 import * as SecureStore from 'expo-secure-store';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
-import { readSources, saveSources, refreshSources, validateUrl, parseBusy, mergeBusy, MAX_BYTES, type CalendarView, type CalendarSnapshot, type FeedFetch } from './calendar/calendar';
+import { readSources, saveSources, refreshSavedSources, validateUrl, parseBusy, mergeBusy, MAX_BYTES, type CalendarView, type CalendarSnapshot, type FeedFetch } from './calendar/calendar';
 import { chatGPTSession } from './chatgpt/android';
 import type { Requester } from './chatgpt/oauth';
 import { createPlannerProvider } from './planning/provider';
-import { saveCommitment, automaticRefresh, completeTodayTask, decideToday, generateToday, isPackedDay, loadToday, localDate, maxTodayEntries, shouldRefreshCalendarOnOpen, createPickerLifecycle, type TodayDatabase, type TodayState } from './planning/today';
+import { saveCommitment, automaticRefresh, completeTodayTask, decideToday, generateToday, isPackedDay, loadToday, localDate, maxTodayEntries, runTodayAction, shouldRefreshCalendarOnOpen, createPickerLifecycle, type TodayDatabase, type TodayState } from './planning/today';
 
 import { useChatGPT } from './ChatGPTSettings';
 import type { Intention } from './storage/contracts';
@@ -68,13 +68,11 @@ export function Today({ db, page, intentions, onCapture, onSettings, working, on
     await next;
   }, []);
   const refreshCalendarNow = useCallback(async () => {
-    const sources = await readSources(SecureStore);
     const savedFile = await SecureStore.getItemAsync('calendar-file-v1');
     const file = savedFile ? JSON.parse(savedFile) as CalendarSnapshot : null;
     setFileSnapshot(file);
     const day = localDate();
-    const result = await refreshSources(sources, day, expoFetch as unknown as FeedFetch);
-    await saveSources(SecureStore, result.sources);
+    const result = await refreshSavedSources(SecureStore, day, expoFetch as unknown as FeedFetch);
     setSourceIds(result.sources.map(source => source.id));
     setCalendar(result.view); setCalendarDay(day); setCalendarError('');
   }, []);
@@ -119,8 +117,8 @@ export function Today({ db, page, intentions, onCapture, onSettings, working, on
   async function run(work: () => Promise<void>, report = setError) {
     if (!db || working || lock.current) return;
     ++refreshVersion.current;
-    lock.current = true; setBusy(true); onWorkingChange(true); report('');
-    try { await work(); await refresh(report); } catch (e) { report(e instanceof Error ? e.message : 'Could not update Today.'); }
+    lock.current = true; setBusy(true); onWorkingChange(true);
+    try { await runTodayAction(work, refresh, report); }
     finally { lock.current = false; setBusy(false); onWorkingChange(false); }
   }
   const busyTimes = mergeBusy([

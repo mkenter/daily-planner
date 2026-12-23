@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { migrate } from '../storage/migrations';
 import { addTask, listTasks } from '../storage/tasks';
-import { readSources, refreshSources, saveSources } from '../calendar/calendar';
+import { readSources, refreshSavedSources, refreshSources, saveSources } from '../calendar/calendar';
 import { completeTodayTask, saveCommitment, decideToday, generateToday, loadToday, shouldRefreshCalendarOnOpen, createPickerLifecycle, type TodayDatabase } from './today';
 
 const day = '2030-01-01';
@@ -138,33 +138,40 @@ test('automatic refresh clears only a recovered load error', async () => {
   await automaticRefresh(async () => {}, setError);
   assert.equal(error, 'A valid draft was unavailable.');
 });
-test('a failed Today reload after a calendar change reports separately from the saved feed', async () => {
-  const { automaticRefresh, todayLoadError } = await import('./today');
+test('calendar refresh persists the fetched snapshot before a failed Today reload reports to Settings', async () => {
+  const { automaticRefresh, runTodayAction, todayLoadError } = await import('./today');
   const { db, sql } = setup();
   try {
     await seed(db);
-    const feed = 'BEGIN:VCALENDAR\nVERSION:2.0\nEND:VCALENDAR\n';
-    const { sources } = await refreshSources(
-      [{ id: 'synthetic', url: 'https://example.test/calendar' }], day,
-      async () => new Response(feed),
-    );
+    const source = { id: 'synthetic', url: 'https://example.test/calendar' };
+    const feed = [
+      'BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', 'UID:test',
+      'DTSTART:20300101T090000', 'DTEND:20300101T100000', 'END:VEVENT', 'END:VCALENDAR', '',
+    ].join('\r\n');
     let saved: string | null = null;
     const store = {
       async getItemAsync() { return saved; },
       async setItemAsync(_key: string, value: string) { saved = value; },
     };
-    await saveSources(store, sources);
+    await saveSources(store, [source]);
     const unavailableDb = {
       ...db,
       async getAllAsync() { throw new Error('SQLite read failed'); },
     };
     let settingsError = '';
-    const report = (update: (current: string) => string) => { settingsError = update(settingsError); };
-    await automaticRefresh(async () => { await loadToday(unavailableDb, day); }, report);
+    const report = (update: string | ((current: string) => string)) => {
+      settingsError = typeof update === 'function' ? update(settingsError) : update;
+    };
+    let snapshotAtReload: string | undefined;
+    await runTodayAction(async () => {
+      await refreshSavedSources(store, day, async () => new Response(feed));
+    }, onRefreshError => automaticRefresh(async () => {
+      snapshotAtReload = (await readSources(store))[0].snapshot?.day;
+      await loadToday(unavailableDb, day);
+    }, onRefreshError), report);
     assert.equal(settingsError, todayLoadError);
-    assert.equal((await readSources(store))[0].snapshot?.day, day);
-    await automaticRefresh(async () => { await loadToday(db, day); }, report);
-    assert.equal(settingsError, '');
+    assert.equal(snapshotAtReload, day);
+    assert.deepEqual((await readSources(store))[0].snapshot?.intervals, [{ title: 'Busy', start: '09:00', end: '10:00' }]);
   } finally { sql.close(); }
 });
 

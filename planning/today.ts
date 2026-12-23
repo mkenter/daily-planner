@@ -41,6 +41,18 @@ export async function automaticRefresh(refresh: () => Promise<void>, setError: (
   }
 }
 
+type ErrorReporter = (message: string | ((current: string) => string)) => void;
+
+export async function runTodayAction(work: () => Promise<void>, refresh: (report: ErrorReporter) => Promise<void>, report: ErrorReporter) {
+  report('');
+  try {
+    await work();
+    await refresh(report);
+  } catch (error) {
+    report(error instanceof Error ? error.message : 'Could not update Today.');
+  }
+}
+
 export interface TodayDatabase extends TaskDatabase { execAsync(sql: string): Promise<void> }
 export const maxTodayEntries = 5;
 export type Entry = DraftItem & { entryId: string; accepted: boolean };
