@@ -37,3 +37,12 @@ test('rejects unsupported reasons and generated prose', async () => {
   const result = await draftToday(input, response([item('follow')]), signal);
   assert.equal(result.items[0]?.whyNow, 'Due 2030-01-10');
 });
+test('suppresses skipped tasks only on the local day and rejects their reintroduction', async () => {
+  const skipped = { ...input, decisions: [{ id: 'd', localDate: input.today, taskId: 'follow', decision: 'not_today' }] };
+  const result = await draftToday(skipped, async request => {
+    assert.deepEqual(JSON.parse(request.input).tasks.map((task: { id: string }) => task.id), ['goal']);
+    return JSON.stringify({ items: [item('follow')] });
+  }, signal);
+  assert.equal(result.status, 'unavailable');
+  assert.equal((await draftToday({ ...skipped, today: '2030-01-02' }, response([item('follow')]), signal)).status, 'ready');
+});
