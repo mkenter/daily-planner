@@ -46,9 +46,9 @@ export function Today({ db }: { db: TodayDatabase | null }) {
     <Text style={{ color: '#172C24', fontSize: 16 }}>Commitment title</Text>
     <TextInput editable={!busy} accessibilityLabel="Commitment title" placeholder="Commitment" placeholderTextColor="#596B61" value={title} onChangeText={setTitle} style={{ backgroundColor: 'white', color: '#172C24', padding: 10, fontSize: 16 }} />
     <Text style={{ color: '#172C24', fontSize: 16 }}>Start time (HH:MM)</Text>
-    <TextInput editable={!busy} accessibilityLabel="Start time, HH:MM" placeholder="HH:MM" placeholderTextColor="#596B61" value={start} onChangeText={setStart} style={{ backgroundColor: 'white', color: '#172C24', padding: 10, fontSize: 16 }} />
+    <TextInput editable={!busy} accessibilityLabel="Start time (HH:MM)" placeholder="HH:MM" placeholderTextColor="#596B61" value={start} onChangeText={setStart} style={{ backgroundColor: 'white', color: '#172C24', padding: 10, fontSize: 16 }} />
     <Text style={{ color: '#172C24', fontSize: 16 }}>End time (HH:MM)</Text>
-    <TextInput editable={!busy} accessibilityLabel="End time, HH:MM" placeholder="HH:MM" placeholderTextColor="#596B61" value={end} onChangeText={setEnd} style={{ backgroundColor: 'white', color: '#172C24', padding: 10, fontSize: 16 }} />
+    <TextInput editable={!busy} accessibilityLabel="End time (HH:MM)" placeholder="HH:MM" placeholderTextColor="#596B61" value={end} onChangeText={setEnd} style={{ backgroundColor: 'white', color: '#172C24', padding: 10, fontSize: 16 }} />
     {button('Add commitment', () => void run(async () => { await addCommitment(db!, localDate(), title, start, end); setTitle(''); setStart(''); setEnd(''); }))}
     <Text accessibilityRole="header" style={{ fontSize: 19, fontWeight: '700' }}>Today’s plan</Text>
     <Text>Requesting a draft sends your open tasks, commitments and recent decisions to ChatGPT using your plan allowance.</Text>
