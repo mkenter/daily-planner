@@ -18,7 +18,7 @@ jobs:
       - name: Install Gitleaks 8.30.1
         run: |
           mkdir -p "$RUNNER_TEMP/gitleaks-bin"
-          GOBIN="$RUNNER_TEMP/gitleaks-bin" go install github.com/gitleaks/gitleaks/v8@v8.30.1
+          GOBIN="$RUNNER_TEMP/gitleaks-bin" go install -ldflags "-X github.com/zricethezav/gitleaks/v8/version.Version=8.30.1" github.com/zricethezav/gitleaks/v8@v8.30.1
           echo "$RUNNER_TEMP/gitleaks-bin" >> "$GITHUB_PATH"
       - name: Scan tracked files and commit history
         run: ./scripts/secret-scan.sh history
