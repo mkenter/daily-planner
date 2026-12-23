@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } f
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { sampleTasks } from './fixtures';
 import { TaskBacklog } from './TaskBacklog';
+import { ChatGPTProof } from './ChatGPTProof';
 import { openPlannerDatabase } from './storage/database';
 import { activeIntentions, addIntention, deactivateIntention, editIntention, type IntentionDatabase } from './storage/intentions';
 import type { Intention } from './storage/contracts';
@@ -63,6 +64,7 @@ export default function App() {
         <Text style={styles.appName}>Daily Planner</Text><Text accessibilityRole="header" style={styles.title}>Today</Text>
         <Text style={styles.label}>Sample plan</Text>
         <View style={styles.list}>{sampleTasks.map((task) => <View key={task.id} style={styles.task}><Text style={styles.body}>{task.title}</Text>{task.optional && <Text style={styles.label}>Optional</Text>}</View>)}</View>
+        <ChatGPTProof />
         <TaskBacklog db={db} databaseFailed={databaseFailed} />
         <View style={styles.intention}>
           <Text accessibilityRole="header" style={styles.sectionTitle}>Daily intentions</Text>
