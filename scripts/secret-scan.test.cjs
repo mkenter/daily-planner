@@ -31,7 +31,9 @@ test('staged and historical secrets and forced credential paths are blocked', (t
   git('add', 'leak.txt');
   git('commit', '-qm', 'remove synthetic secret');
   assert.equal(scan('staged').status, 0);
-  assert.notEqual(scan('history').status, 0);
+  const history = scan('history');
+  assert.notEqual(history.status, 0);
+  assert.ok(!(history.stdout + history.stderr).includes(secret));
   fs.writeFileSync(path.join(dir, '.gitignore'), '.env*\n*.jks\n*.keystore\n!.env.example\n');
   fs.writeFileSync(path.join(dir, '.env.example'), 'example\n');
   git('add', '.gitignore', '.env.example');
@@ -47,7 +49,9 @@ test('staged and historical secrets and forced credential paths are blocked', (t
     git('commit', '-qm', 'remove credential path');
   }
   assert.notEqual(scan('history').status, 0);
-  const hook = path.join(dir, '.git', 'hooks', 'pre-commit');
+  git('config', 'core.hooksPath', 'custom-hooks');
+  fs.mkdirSync(path.join(dir, 'custom-hooks'));
+  const hook = path.resolve(dir, run('git', ['rev-parse', '--git-path', 'hooks/pre-commit']).stdout.trim());
   fs.symlinkSync('missing-target', hook);
   assert.notEqual(run('sh', ['scripts/install-secret-hook.sh']).status, 0);
   assert.equal(fs.readlinkSync(hook), 'missing-target');
@@ -71,4 +75,26 @@ test('staged and historical secrets and forced credential paths are blocked', (t
   const result = run('sh', ['scripts/secret-scan.sh', 'history']);
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /Credential file path detected/);
+});
+
+test('example directory and type-changed credential paths are rejected', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'secret-path-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.cpSync(__dirname, path.join(dir, 'scripts'), { recursive: true });
+  const run = (cmd, args) => spawnSync(cmd, args, { cwd: dir, encoding: 'utf8' });
+  const git = (...args) => { const r = run('git', args); assert.equal(r.status, 0, r.stderr); };
+  git('init', '-q');
+  git('config', 'user.email', 'fixture@example.invalid');
+  git('config', 'user.name', 'Fixture');
+  git('config', 'commit.gpgsign', 'false');
+  fs.writeFileSync(path.join(dir, 'x.jks'), 'empty');
+  git('add', 'x.jks'); git('commit', '-qm', 'fixture');
+  fs.unlinkSync(path.join(dir, 'x.jks')); fs.symlinkSync('missing', path.join(dir, 'x.jks'));
+  git('add', 'x.jks');
+  assert.notEqual(run('sh', ['scripts/secret-scan.sh', 'staged']).status, 0);
+  git('reset', '-q', 'HEAD', '--', 'x.jks');
+  fs.mkdirSync(path.join(dir, '.env.example'));
+  fs.writeFileSync(path.join(dir, '.env.example', 'secret'), 'empty');
+  git('add', '.env.example/secret');
+  assert.notEqual(run('sh', ['scripts/secret-scan.sh', 'staged']).status, 0);
 });

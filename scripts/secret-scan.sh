@@ -7,7 +7,13 @@ if ! command -v gitleaks >/dev/null 2>&1 || [ "$(gitleaks version)" != "8.30.1" 
 fi
 mode=${1:-staged}
 case "$mode" in
-  staged) git diff --cached --name-only --diff-filter=ACMR -z | node scripts/secret-paths.cjs ;;
+  staged)
+    paths=$(mktemp)
+    trap 'rm -f "$paths"' EXIT HUP INT TERM
+    git diff --cached --name-only --diff-filter=ACMRT -z > "$paths"
+    node scripts/secret-paths.cjs < "$paths"
+    rm -f "$paths"
+    trap - EXIT HUP INT TERM ;;
   history)
     paths=$(mktemp)
     trap 'rm -f "$paths"' EXIT HUP INT TERM
