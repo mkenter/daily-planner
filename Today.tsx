@@ -50,7 +50,7 @@ export function Today({ db, page, intentions, onCapture, onSettings, working, on
   const [settingsError, setSettingsError] = useState('');
   const [title, setTitle] = useState(''); const [start, setStart] = useState(''); const [end, setEnd] = useState('');
   const refreshVersion = useRef(0);
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (report = setError) => {
     if (!db) return;
     const version = ++refreshVersion.current;
     const currentDay = localDate();
@@ -59,7 +59,7 @@ export function Today({ db, page, intentions, onCapture, onSettings, working, on
       const state = await loadToday(db, currentDay);
       if (current()) setLoaded({ day: currentDay, state });
     }, updateError => {
-      if (current()) setError(updateError);
+      if (current()) report(updateError);
     });
   }, [db]);
   const withCalendarLock = useCallback(async (work: () => Promise<void>) => {
@@ -120,7 +120,7 @@ export function Today({ db, page, intentions, onCapture, onSettings, working, on
     if (!db || working || lock.current) return;
     ++refreshVersion.current;
     lock.current = true; setBusy(true); onWorkingChange(true); report('');
-    try { await work(); await refresh(); } catch (e) { report(e instanceof Error ? e.message : 'Could not update Today.'); }
+    try { await work(); await refresh(report); } catch (e) { report(e instanceof Error ? e.message : 'Could not update Today.'); }
     finally { lock.current = false; setBusy(false); onWorkingChange(false); }
   }
   const busyTimes = mergeBusy([

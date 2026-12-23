@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { migrate } from '../storage/migrations';
 import { addTask, listTasks } from '../storage/tasks';
-import { refreshSources } from '../calendar/calendar';
+import { readSources, refreshSources, saveSources } from '../calendar/calendar';
 import { completeTodayTask, saveCommitment, decideToday, generateToday, loadToday, shouldRefreshCalendarOnOpen, createPickerLifecycle, type TodayDatabase } from './today';
 
 const day = '2030-01-01';
@@ -138,6 +138,36 @@ test('automatic refresh clears only a recovered load error', async () => {
   await automaticRefresh(async () => {}, setError);
   assert.equal(error, 'A valid draft was unavailable.');
 });
+test('a failed Today reload after a calendar change reports separately from the saved feed', async () => {
+  const { automaticRefresh, todayLoadError } = await import('./today');
+  const { db, sql } = setup();
+  try {
+    await seed(db);
+    const feed = 'BEGIN:VCALENDAR\nVERSION:2.0\nEND:VCALENDAR\n';
+    const { sources } = await refreshSources(
+      [{ id: 'synthetic', url: 'https://example.test/calendar' }], day,
+      async () => new Response(feed),
+    );
+    let saved: string | null = null;
+    const store = {
+      async getItemAsync() { return saved; },
+      async setItemAsync(_key: string, value: string) { saved = value; },
+    };
+    await saveSources(store, sources);
+    const unavailableDb = {
+      ...db,
+      async getAllAsync() { throw new Error('SQLite read failed'); },
+    };
+    let settingsError = '';
+    const report = (update: (current: string) => string) => { settingsError = update(settingsError); };
+    await automaticRefresh(async () => { await loadToday(unavailableDb, day); }, report);
+    assert.equal(settingsError, todayLoadError);
+    assert.equal((await readSources(store))[0].snapshot?.day, day);
+    await automaticRefresh(async () => { await loadToday(db, day); }, report);
+    assert.equal(settingsError, '');
+  } finally { sql.close(); }
+});
+
 test('calendar busy time affects capacity and is sent only as anonymous intervals on draft', async () => {
   const { db, sql } = setup();
   try {
