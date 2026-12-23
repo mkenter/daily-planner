@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { sampleTasks } from './fixtures';
+import { Today } from './Today';
+import type { TodayDatabase } from './planning/today';
 import { TaskBacklog } from './TaskBacklog';
 import { ChatGPTProof } from './ChatGPTProof';
 import { openPlannerDatabase } from './storage/database';
@@ -10,7 +11,7 @@ import type { Intention } from './storage/contracts';
 import { loadIntentions, saveAndRefresh } from './storage/intentionLifecycle';
 
 export default function App() {
-  const [db, setDb] = useState<IntentionDatabase | null>(null);
+  const [db, setDb] = useState<(IntentionDatabase & TodayDatabase) | null>(null);
   const [databaseFailed, setDatabaseFailed] = useState(false);
   const [intentions, setIntentions] = useState<Intention[]>([]);
   const [text, setText] = useState('');
@@ -62,8 +63,7 @@ export default function App() {
     <SafeAreaProvider><SafeAreaView style={styles.screen}><StatusBar barStyle="dark-content" />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Text style={styles.appName}>Daily Planner</Text><Text accessibilityRole="header" style={styles.title}>Today</Text>
-        <Text style={styles.label}>Sample plan</Text>
-        <View style={styles.list}>{sampleTasks.map((task) => <View key={task.id} style={styles.task}><Text style={styles.body}>{task.title}</Text>{task.optional && <Text style={styles.label}>Optional</Text>}</View>)}</View>
+        <Today db={db} />
         <ChatGPTProof />
         <TaskBacklog db={db} databaseFailed={databaseFailed} />
         <View style={styles.intention}>
