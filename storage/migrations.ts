@@ -20,6 +20,17 @@ const migrations = [
     id TEXT PRIMARY KEY NOT NULL, text TEXT NOT NULL,
     active INTEGER NOT NULL CHECK(active IN (0,1))
   );`,
+  `CREATE TABLE today_entries (
+    local_date TEXT NOT NULL, entry_id TEXT NOT NULL, task_id TEXT NOT NULL REFERENCES tasks(id),
+    why_now TEXT NOT NULL, optional INTEGER NOT NULL, accepted INTEGER NOT NULL,
+    proposed_title TEXT, PRIMARY KEY(local_date, entry_id)
+  );
+  CREATE TABLE commitments (
+    id TEXT PRIMARY KEY NOT NULL, local_date TEXT NOT NULL, title TEXT NOT NULL,
+    start_time TEXT NOT NULL, end_time TEXT NOT NULL
+  );`,
+  `CREATE TRIGGER today_boolean_insert BEFORE INSERT ON today_entries WHEN NEW.optional NOT IN (0,1) OR NEW.accepted NOT IN (0,1) BEGIN SELECT RAISE(ABORT, 'Invalid today boolean'); END;
+  CREATE TRIGGER today_boolean_update BEFORE UPDATE ON today_entries WHEN NEW.optional NOT IN (0,1) OR NEW.accepted NOT IN (0,1) BEGIN SELECT RAISE(ABORT, 'Invalid today boolean'); END;`,
 ];
 
 export async function migrate(db: MigrationDatabase): Promise<void> {
