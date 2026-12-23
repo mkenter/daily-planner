@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Pressable, Text, TextInput, View } from 'react-native';
+import { AppState, TextInput, View } from 'react-native';
 import { fetch as expoFetch } from 'expo/fetch';
 import * as SecureStore from 'expo-secure-store';
 import * as DocumentPicker from 'expo-document-picker';
@@ -8,10 +8,33 @@ import { readSources, saveSources, refreshSources, validateUrl, parseBusy, merge
 import { chatGPTSession } from './chatgpt/android';
 import type { Requester } from './chatgpt/oauth';
 import { createPlannerProvider } from './planning/provider';
-import { addCommitment, automaticRefresh, decideToday, generateToday, loadToday, localDate, shouldRefreshCalendarOnOpen, createPickerLifecycle, type TodayDatabase, type TodayState } from './planning/today';
+import { saveCommitment, automaticRefresh, completeTodayTask, decideToday, generateToday, isPackedDay, loadToday, localDate, shouldRefreshCalendarOnOpen, createPickerLifecycle, type TodayDatabase, type TodayState } from './planning/today';
 
-export function Today({ db }: { db: TodayDatabase | null }) {
-  const [state, setState] = useState<TodayState | null>(null);
+import { useChatGPT } from './ChatGPTSettings';
+import type { Intention } from './storage/contracts';
+import { Action, Copy, Section, layout, useTheme } from './ui';
+
+export function Today({ db, page, intentions, onCapture, onSettings, onWorkingChange }: {
+  db: TodayDatabase | null;
+  page: 'Today' | 'Inbox' | 'Settings';
+  intentions: Intention[];
+  onCapture: () => void;
+  onSettings: (draft?: boolean) => void;
+  onWorkingChange: (working: boolean) => void;
+}) {
+  const { colors, input } = useTheme();
+  const session = useChatGPT();
+  const [date, setDate] = useState(() => new Date());
+  const day = localDate(date);
+  const [overrideDay, setOverrideDay] = useState('');
+  const [manualOpen, setManualOpen] = useState(false);
+  const [commitmentId, setCommitmentId] = useState<string>();
+  const [drafting, setDrafting] = useState(false);
+  const [draftMessage, setDraftMessage] = useState('');
+  const [manualError, setManualError] = useState('');
+  const [calendarError, setCalendarError] = useState('');
+  const [loaded, setLoaded] = useState<{ day: string; state: TodayState } | null>(null);
+  const state = loaded?.day === day ? loaded.state : null;
   const [calendar, setCalendar] = useState<CalendarView>({ status: 'disconnected', intervals: [] });
   const [calendarLoading, setCalendarLoading] = useState(false);
   const [calendarDay, setCalendarDay] = useState('');
@@ -23,8 +46,14 @@ export function Today({ db }: { db: TodayDatabase | null }) {
   const lock = useRef(false);
   const pickerLifecycle = useRef(createPickerLifecycle());
   const [error, setError] = useState('');
+  const [settingsError, setSettingsError] = useState('');
   const [title, setTitle] = useState(''); const [start, setStart] = useState(''); const [end, setEnd] = useState('');
-  const refresh = useCallback(async () => { if (db) setState(await loadToday(db, localDate())); }, [db]);
+  const refresh = useCallback(async () => {
+    if (!db) return;
+    const currentDay = localDate();
+    const state = await loadToday(db, currentDay);
+    if (localDate() === currentDay) setLoaded({ day: currentDay, state });
+  }, [db]);
   const withCalendarLock = useCallback(async (work: () => Promise<void>) => {
     const next = calendarQueue.current.then(work, work);
     calendarQueue.current = next.catch(() => {});
@@ -34,12 +63,12 @@ export function Today({ db }: { db: TodayDatabase | null }) {
     const sources = await readSources(SecureStore);
     const savedFile = await SecureStore.getItemAsync('calendar-file-v1');
     const file = savedFile ? JSON.parse(savedFile) as CalendarSnapshot : null;
-    setFileSnapshot(file?.day === localDate() ? file : null);
+    setFileSnapshot(file);
     const day = localDate();
     const result = await refreshSources(sources, day, expoFetch as unknown as FeedFetch);
     await saveSources(SecureStore, result.sources);
     setSourceIds(result.sources.map(source => source.id));
-    setCalendar(result.view); setCalendarDay(day);
+    setCalendar(result.view); setCalendarDay(day); setCalendarError('');
   }, []);
   const refreshCalendar = useCallback(async () => {
     setCalendarLoading(true);
@@ -51,7 +80,8 @@ export function Today({ db }: { db: TodayDatabase | null }) {
     let previousState: string | null = AppState.currentState;
     const update = () => {
       refreshedDay = localDate();
-      if (db) { void automaticRefresh(refresh, setError); void refreshCalendar().catch(() => { setCalendar(current => ({ ...current, status: 'stale' })); setError('Could not load calendar settings.'); }); }
+      setDate(new Date());
+      if (db) { void automaticRefresh(refresh, setError); void refreshCalendar().catch(() => { setCalendar(current => ({ ...current, status: 'stale' })); setCalendarError('Could not load calendar settings.'); }); }
       clearTimeout(timer);
       const next = new Date(); next.setHours(24, 0, 0, 0);
       timer = setTimeout(update, Math.max(1, next.getTime() - Date.now()));
@@ -67,24 +97,55 @@ export function Today({ db }: { db: TodayDatabase | null }) {
     });
     return () => { clearTimeout(timer); subscription.remove(); };
   }, [db, refresh, refreshCalendar]);
-  async function run(work: () => Promise<void>) {
+  useEffect(() => {
+    if (db && page === 'Today') void automaticRefresh(refresh, setError);
+  }, [db, page, refresh]);
+
+  async function run(work: () => Promise<void>, report = setError) {
     if (!db || lock.current) return;
-    lock.current = true; setBusy(true); setError('');
-    try { await work(); await refresh(); } catch (e) { setError(e instanceof Error ? e.message : 'Could not update Today.'); }
-    finally { lock.current = false; setBusy(false); }
+    lock.current = true; setBusy(true); onWorkingChange(true); report('');
+    try { await work(); await refresh(); } catch (e) { report(e instanceof Error ? e.message : 'Could not update Today.'); }
+    finally { lock.current = false; setBusy(false); onWorkingChange(false); }
   }
+  const busyTimes = mergeBusy([
+    ...(calendarDay === day ? calendar.intervals : []),
+    ...(fileSnapshot?.day === day ? fileSnapshot.intervals : []),
+  ]);
+  const packed = isPackedDay([...busyTimes, ...(state?.commitments ?? [])]);
+  const allowMore = packed && overrideDay === day;
+  const canDraft = session.ready && session.connected && session.planAccess;
+
   async function generate(swapId?: string) {
-    if (!db || calendarLoading) return;
-    await run(async () => {
-      const ok = await chatGPTSession.authorized(async (token, _model, signal) => generateToday(db, localDate(), createPlannerProvider(expoFetch as unknown as Requester, token, true), signal, swapId, mergeBusy([...(calendarDay === localDate() ? calendar.intervals : []), ...(fileSnapshot?.day === localDate() ? fileSnapshot.intervals : [])])));
-      if (!ok) setError('A valid draft was unavailable. Your commitments and accepted plan are unchanged.');
-    });
+    if (!db || calendarLoading || lock.current || session.busy) return;
+    if (!canDraft) { onSettings(true); return; }
+    setDrafting(true);
+    setDraftMessage('');
+    try {
+      await run(async () => {
+        const ok = await chatGPTSession.authorized((token, _model, signal) =>
+          generateToday(db, day, createPlannerProvider(expoFetch as unknown as Requester, token, true), signal, swapId, busyTimes, allowMore));
+        if (!ok) setError('Could not get a draft. Try again when you’re ready.');
+        else if (!swapId && !(await loadToday(db, day)).entries.some(entry => !entry.accepted)) {
+          setDraftMessage('No additional suggestions for today.');
+        }
+      });
+    } finally { setDrafting(false); }
   }
-  const button = (label: string, action: () => void) => <Pressable accessibilityRole="button" disabled={busy || calendarLoading || !db} onPress={action}><Text style={{ color: '#234D3B', fontWeight: '700', paddingVertical: 8 }}>{label}</Text></Pressable>;
-  return <View style={{ gap: 12, marginTop: 16 }}>
-    <Text accessibilityRole="header" style={{ fontSize: 19, fontWeight: '700' }}>Calendar availability</Text>
-    <Text>Proton Calendar sharing links require a paid Proton plan. Create a limited-view link in Proton Calendar settings (proton.me/support/share-calendar-via-link). Anyone with the link can view availability: keep it private and revoke it in Proton when needed. Updates can take up to eight hours.</Text>
-    <Text>If sharing links are unavailable, export a read-only ICS file from Proton Calendar and import it here. File imports are a snapshot for today; import again for updates or another day.</Text>
+
+  const button = (label: string, action: () => void, disabled = false) =>
+    <Action label={label} disabled={busy || !db || disabled} onPress={action} />;
+  const calendarStatus = calendarLoading ? 'Updating availability…'
+    : calendar.status === 'stale' ? 'Calendar unavailable. Showing any saved busy times for today.'
+    : calendar.status === 'disconnected' && fileSnapshot?.day !== day ? 'No calendar connected.'
+    : !busyTimes.length ? 'No imported busy time today.' : null;
+
+  if (page === 'Inbox') return null;
+  if (page === 'Settings') return <Section title="Calendar">
+    <Copy tone="muted">{calendarStatus ?? 'Availability is up to date.'}</Copy>
+    <Copy tone="muted">Use a private limited-view Proton Calendar link to import availability automatically. If link sharing is unavailable on your Proton plan, import a read-only ICS file for today.</Copy>
+    <Copy tone="muted">Anyone with the link can view availability. Keep it private.</Copy>
+    <Copy>Private calendar HTTPS link</Copy>
+    <TextInput placeholderTextColor={colors.muted} editable={!busy} secureTextEntry autoComplete="off" autoCapitalize="none" autoCorrect={false} accessibilityLabel="Private calendar HTTPS link" placeholder="https://" value={feedUrl} onChangeText={setFeedUrl} style={input} />
     {button('Import read-only ICS file', () => void run(async () => {
       pickerLifecycle.current.start();
       let selection: Awaited<ReturnType<typeof DocumentPicker.getDocumentAsync>>;
@@ -99,10 +160,11 @@ export function Today({ db }: { db: TodayDatabase | null }) {
       } catch { throw new Error('Could not read the calendar file.'); } finally { file.delete(); }
       const snapshot = { day: localDate(), intervals, updated: Date.now() };
       await SecureStore.setItemAsync('calendar-file-v1', JSON.stringify(snapshot)); setFileSnapshot(snapshot);
-    }))}
-    {fileSnapshot && <View><Text>Imported file: {fileSnapshot.intervals.length ? 'busy times shown below' : 'no busy time today'}.</Text>{fileSnapshot.intervals.map((c, i) => <Text key={`${c.start}-${i}`}>{c.start}–{c.end} · Busy</Text>)}{button('Remove imported file', () => void run(async () => { await SecureStore.deleteItemAsync('calendar-file-v1'); setFileSnapshot(null); }))}</View>}
-    <Text>Private calendar HTTPS link</Text>
-    <TextInput placeholderTextColor="#596B61" editable={!busy} secureTextEntry autoComplete="off" autoCapitalize="none" autoCorrect={false} accessibilityLabel="Private calendar HTTPS link" placeholder="Private HTTPS calendar link" value={feedUrl} onChangeText={setFeedUrl} style={{ backgroundColor: 'white', color: '#172C24', padding: 10, fontSize: 16 }} />
+    }, setSettingsError))}
+    {fileSnapshot && button('Remove calendar file', () => void run(async () => {
+      await SecureStore.deleteItemAsync('calendar-file-v1');
+      setFileSnapshot(null);
+    }, setSettingsError))}
     {button('Connect calendar', () => void run(async () => {
       let url: string; try { url = validateUrl(feedUrl); } catch { throw new Error('Enter a valid HTTPS calendar link.'); }
       await withCalendarLock(async () => {
@@ -111,7 +173,7 @@ export function Today({ db }: { db: TodayDatabase | null }) {
         await saveSources(SecureStore, [...sources, { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, url }]);
         setFeedUrl(''); await refreshCalendarNow();
       });
-    }))}
+    }, setSettingsError), calendarLoading || !feedUrl.trim())}
     {sourceIds.map((id, index) => <View key={id}>{button(`Disconnect calendar ${index + 1}`, () => void run(async () => {
       await withCalendarLock(async () => {
         const sources = (await readSources(SecureStore)).filter(source => source.id !== id);
@@ -120,38 +182,94 @@ export function Today({ db }: { db: TodayDatabase | null }) {
         const intervals = mergeBusy(snapshots.flatMap(snapshot => snapshot.intervals));
         setCalendar({ status: !sources.length ? 'disconnected' : sources.some(source => source.failed !== false || source.snapshot?.day !== localDate()) ? 'stale' : intervals.length ? 'fresh' : 'empty', intervals, updated: snapshots.length ? Math.max(...snapshots.map(snapshot => snapshot.updated)) : undefined }); setCalendarDay(localDate());
       });
-    }))}</View>)}
-    <Text>{calendar.status === 'disconnected' ? 'No calendar connected.' : calendar.status === 'stale' ? 'Calendar unavailable; showing last-known availability for today if available.' : calendar.status === 'empty' ? 'Calendar refreshed: no busy time today.' : 'Calendar availability refreshed.'}{calendar.updated ? ` Last successful refresh: ${new Date(calendar.updated).toLocaleString()}.` : ''}</Text>
-    {calendarDay === localDate() && calendar.intervals.map((c, index) => <Text key={`${c.start}-${index}`}>{c.start}–{c.end} · Busy</Text>)}
-    {button('Refresh calendar', () => void run(refreshCalendar))}
-    <Text accessibilityRole="header" style={{ fontSize: 19, fontWeight: '700' }}>Commitments</Text>
-    {state?.commitments.length === 0 && <Text>No commitments added for today.</Text>}
-    {state?.commitments.map((c, index) => <Text key={`${c.start}-${index}`}>{c.start}–{c.end} · {c.title}</Text>)}
-    <Text style={{ color: '#172C24', fontSize: 16 }}>Commitment title</Text>
-    <TextInput editable={!busy} accessibilityLabel="Commitment title" placeholder="Commitment" placeholderTextColor="#596B61" value={title} onChangeText={setTitle} style={{ backgroundColor: 'white', color: '#172C24', padding: 10, fontSize: 16 }} />
-    <Text style={{ color: '#172C24', fontSize: 16 }}>Start time (HH:MM)</Text>
-    <TextInput editable={!busy} accessibilityLabel="Start time (HH:MM)" placeholder="HH:MM" placeholderTextColor="#596B61" value={start} onChangeText={setStart} style={{ backgroundColor: 'white', color: '#172C24', padding: 10, fontSize: 16 }} />
-    <Text style={{ color: '#172C24', fontSize: 16 }}>End time (HH:MM)</Text>
-    <TextInput editable={!busy} accessibilityLabel="End time (HH:MM)" placeholder="HH:MM" placeholderTextColor="#596B61" value={end} onChangeText={setEnd} style={{ backgroundColor: 'white', color: '#172C24', padding: 10, fontSize: 16 }} />
-    {button('Add commitment', () => void run(async () => { await addCommitment(db!, localDate(), title, start, end); setTitle(''); setStart(''); setEnd(''); }))}
-    <Text accessibilityRole="header" style={{ fontSize: 19, fontWeight: '700' }}>Today’s plan</Text>
-    <Text>Requesting a draft sends your open tasks, commitments and recent decisions to ChatGPT using your plan allowance.</Text>
-    {button('Request AI draft', () => void generate())}
-    {button('Refresh Today', () => void run(async () => {}))}
-    {state?.entries.length === 0 && <Text>No plan items yet. Request a draft when you are ready.</Text>}
-    {state?.entries.map(entry => {
-      const task = state.tasks.find(t => t.id === entry.taskId);
-      return <View key={entry.entryId} style={{ backgroundColor: 'white', padding: 14, borderRadius: 10, gap: 4 }}>
-        <Text style={{ fontSize: 17 }}>{entry.proposedTitle ?? task?.title ?? 'Unavailable task'}</Text>
-        {entry.proposedTitle && <Text>Proposed next action for {task?.title}</Text>}
-        <Text>{entry.whyNow}{entry.optional ? ' · Optional long-term work' : ''}</Text>
-        {entry.accepted ? <Text>Kept</Text> : <View style={{ flexDirection: 'row', gap: 18 }}>
-          {button(entry.proposedTitle ? 'Keep and save action' : 'Keep', () => void run(() => decideToday(db!, localDate(), entry.entryId, 'keep')))}
-          {button('Swap', () => void generate(entry.entryId))}
-          {button('Not today', () => void run(() => decideToday(db!, localDate(), entry.entryId, 'not_today')))}
-        </View>}
-      </View>;
-    })}
-    {!!error && <Text accessibilityRole="alert" style={{ color: '#9B2020' }}>{error}</Text>}
-  </View>;
+    }, setSettingsError))}</View>)}
+    {sourceIds.length > 0 && button('Refresh calendar', () => void run(refreshCalendar, setSettingsError), calendarLoading)}
+    {!!(settingsError || calendarError) && <Copy tone="error" accessibilityRole="alert">{settingsError || calendarError}</Copy>}
+  </Section>;
+
+  const accepted = state?.entries.filter(entry => entry.accepted) ?? [];
+  const review = state?.entries.filter(entry => !entry.accepted) ?? [];
+  const hasOpenTasks = state?.tasks.some(task => task.status === 'open');
+  const hasDraftCandidates = state?.tasks.some(task => task.status === 'open'
+    && !accepted.some(entry => entry.taskId === task.id)
+    && !state.decisions.some(decision => decision.taskId === task.id && decision.decision === 'not_today'));
+
+  function resetCommitment() {
+    setManualError(''); setManualOpen(false); setCommitmentId(undefined); setTitle(''); setStart(''); setEnd('');
+  }
+
+  return <>
+    <Copy tone="muted">{date.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</Copy>
+    {intentions.length > 0 && <View style={{ gap: 6, padding: 12, borderRadius: 8, backgroundColor: colors.tint }}>
+      <Copy tone="muted" accessibilityRole="header">{intentions.length > 1 ? 'Intentions' : 'Intention'}</Copy>
+      {intentions.slice(0, 2).map(item => <Copy key={item.id}>{item.text}</Copy>)}
+    </View>}
+    <Section title="Your plan">
+      {!state && !error && <Copy tone="muted">Loading your plan…</Copy>}
+      {state && !hasOpenTasks && !accepted.length && !review.length &&
+        <Copy tone="muted">Add a task to start planning your day.</Copy>}
+      {accepted.map(entry => {
+        const task = state?.tasks.find(item => item.id === entry.taskId);
+        return <View key={entry.entryId} style={layout.stack}>
+          <Copy>{task?.title ?? 'Unavailable task'}</Copy>
+          {task?.status === 'open'
+            ? <Action label="Mark done" accessibilityLabel={`Mark ${task.title} done`} disabled={busy}
+                onPress={() => void run(() => completeTodayTask(db!, day, entry.entryId))} />
+            : <Copy tone="muted">{task?.status === 'done' ? 'Done' : task?.status === 'waiting' ? 'Waiting' : task?.status === 'archived' ? 'Archived' : 'Unavailable'}</Copy>}
+        </View>;
+      })}
+      {review.length > 0 && <Copy tone="heading" accessibilityRole="header">Review suggestions</Copy>}
+      {review.map(entry => {
+        const task = state?.tasks.find(item => item.id === entry.taskId);
+        return <View key={entry.entryId} style={{ padding: 12, backgroundColor: colors.tint, borderRadius: 8, gap: 6 }}>
+          <Copy>{entry.proposedTitle ?? task?.title ?? 'Unavailable task'}</Copy>
+          {entry.proposedTitle && <Copy tone="muted">Next action for {task?.title}</Copy>}
+          <Copy tone="muted">{entry.whyNow}</Copy>
+          <View style={layout.flow}>
+            {button(entry.proposedTitle ? 'Keep and save action' : 'Keep', () => void run(() => decideToday(db!, day, entry.entryId, 'keep')), task?.status !== 'open')}
+            {button('Swap', () => void generate(entry.entryId), calendarLoading || session.busy)}
+            {button('Not today', () => void run(() => decideToday(db!, day, entry.entryId, 'not_today')))}
+          </View>
+        </View>;
+      })}
+      {hasOpenTasks && !hasDraftCandidates && !accepted.length && !review.length &&
+        <Copy tone="muted">No more tasks to plan today.</Copy>}
+      {!!(error || draftMessage) && <Copy tone={error ? 'error' : 'muted'} accessibilityLiveRegion="polite">{error || draftMessage}</Copy>}
+      {packed && <View style={layout.stack}>
+        <Copy tone="muted">{allowMore ? 'A fuller draft is allowed today. Your calendar still shows all busy time.' : 'Busy time makes today look packed. If you have more room, you can allow a fuller draft.'}</Copy>
+        {button(allowMore ? 'Use detected capacity' : 'Allow more tasks today', () => setOverrideDay(allowMore ? '' : day))}
+      </View>}
+      <View style={layout.flow}>
+        {hasDraftCandidates && !review.length && <Action primary label={drafting ? 'Preparing draft…' : 'Draft my plan'} disabled={busy || calendarLoading || session.busy}
+          onPress={() => void generate()} />}
+        <Action label="Add a task" primary={!hasOpenTasks && !accepted.length && !review.length} disabled={!state || busy} onPress={onCapture} />
+      </View>
+    </Section>
+    <Section title="Availability">
+      {!!calendarStatus && <Copy tone="muted">{calendarStatus}</Copy>}
+      {busyTimes.map(interval => <Copy key={interval.start}>{interval.start === '00:00' && interval.end === '24:00' ? 'All day · Busy' : `${interval.start}–${interval.end} · Busy`}</Copy>)}
+      {state?.commitments.map(commitment => <View key={commitment.id} style={layout.flow}>
+        <Copy>{commitment.start}–{commitment.end} · {commitment.title}</Copy>
+        <Action label="Edit" accessibilityLabel={`Edit ${commitment.title}`} disabled={busy} onPress={() => {
+          setManualError(''); setCommitmentId(commitment.id); setTitle(commitment.title); setStart(commitment.start); setEnd(commitment.end); setManualOpen(true);
+        }} />
+      </View>)}
+      {manualOpen ? <View style={layout.stack}>
+        <Copy>Commitment title</Copy>
+        <TextInput editable={!busy} accessibilityLabel="Commitment title" placeholderTextColor={colors.muted} value={title} onChangeText={setTitle} style={input} />
+        <Copy>Start time (HH:MM)</Copy>
+        <TextInput editable={!busy} accessibilityLabel="Start time (HH:MM)" placeholderTextColor={colors.muted} value={start} onChangeText={setStart} style={input} />
+        <Copy>End time (HH:MM)</Copy>
+        <TextInput editable={!busy} accessibilityLabel="End time (HH:MM)" placeholderTextColor={colors.muted} value={end} onChangeText={setEnd} style={input} />
+        {!!manualError && <Copy tone="error" accessibilityRole="alert">{manualError}</Copy>}
+        <View style={layout.flow}>
+          {button('Save commitment', () => void run(async () => {
+            await saveCommitment(db!, day, title, start.trim(), end.trim(), commitmentId);
+            resetCommitment();
+          }, setManualError))}
+          {button('Cancel', resetCommitment)}
+        </View>
+      </View> : button('Add a commitment', () => setManualOpen(true))}
+    </Section>
+  </>;
 }

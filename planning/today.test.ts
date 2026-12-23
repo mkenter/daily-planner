@@ -5,8 +5,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { migrate } from '../storage/migrations';
-import { addTask } from '../storage/tasks';
-import { addCommitment, decideToday, generateToday, loadToday, shouldRefreshCalendarOnOpen, createPickerLifecycle, type TodayDatabase } from './today';
+import { addTask, listTasks } from '../storage/tasks';
+import { parseBusy } from '../calendar/calendar';
+import { completeTodayTask, saveCommitment, decideToday, generateToday, loadToday, shouldRefreshCalendarOnOpen, createPickerLifecycle, type TodayDatabase } from './today';
 
 const day = '2030-01-01';
 const signal = new AbortController().signal;
@@ -30,7 +31,7 @@ async function seed(db: ReturnType<typeof setup>['db']) {
 test('keep, swap and not today survive reload and invalid generation preserves accepted plan and commitments', async () => {
   const { db, sql } = setup();
   try {
-    await seed(db); await addCommitment(db, day, 'Meeting', '09:00', '10:00');
+    await seed(db); await saveCommitment(db, day, 'Meeting', '09:00', '10:00');
     assert.equal(await generateToday(db, day, response(item('a'), item('b')), signal), true);
     let state = await loadToday(db, day);
     await decideToday(db, day, state.entries[0].entryId, 'keep');
@@ -53,7 +54,7 @@ test('kept items, skipped decisions and commitments survive closing and reopenin
   let connection = setup(path);
   try {
     await seed(connection.db);
-    await addCommitment(connection.db, day, 'Appointment', '11:00', '12:00');
+    await saveCommitment(connection.db, day, 'Appointment', '11:00', '12:00');
     await generateToday(connection.db, day, response(item('a'), item('b')), signal);
     const entries = (await loadToday(connection.db, day)).entries;
     await decideToday(connection.db, day, entries[0].entryId, 'keep');
@@ -87,7 +88,7 @@ test('failed swap retains the original and invalid commitments are rejected', as
   const { db, sql } = setup();
   try {
     await seed(db);
-    await assert.rejects(addCommitment(db, day, '', '10:00', '09:00'));
+    await assert.rejects(saveCommitment(db, day, '', '10:00', '09:00'));
     await generateToday(db, day, response(item('a')), signal);
     const before = await loadToday(db, day);
     assert.equal(await generateToday(db, day, async () => '{', signal, before.entries[0].entryId), false);
@@ -99,7 +100,7 @@ test('a response cannot overwrite changes made while it was in flight', async ()
   try {
     await seed(db);
     await assert.rejects(generateToday(db, day, async () => {
-      await addCommitment(db, day, 'New meeting', '12:00', '13:00');
+      await saveCommitment(db, day, 'New meeting', '12:00', '13:00');
       return JSON.stringify({ items: [item('a')] });
     }, signal), /changed while/);
     const state = await loadToday(db, day);
@@ -112,8 +113,8 @@ test('overlapping commitments count occupied time once and decision context is b
   const { db, sql } = setup();
   try {
     await seed(db);
-    await addCommitment(db, day, 'First', '09:00', '12:00');
-    await addCommitment(db, day, 'Second', '10:00', '13:00');
+    await saveCommitment(db, day, 'First', '09:00', '12:00');
+    await saveCommitment(db, day, 'Second', '10:00', '13:00');
     await db.runAsync('INSERT INTO plan_decisions VALUES (?, ?, ?, ?)', 'old', '2020-01-01', 'a', 'not_today');
     let context: { packed: boolean; decisions: unknown[] } | undefined;
     const ok = await generateToday(db, day, async request => { context = JSON.parse(request.input); return JSON.stringify({ items: [item('a')] }); }, signal);
@@ -140,14 +141,14 @@ test('automatic refresh clears only a recovered load error', async () => {
 test('calendar busy time affects capacity and is sent only as anonymous intervals on draft', async () => {
   const { db, sql } = setup();
   try {
-    await seed(db); await addCommitment(db, day, 'Manual', '09:00', '10:00');
+    await seed(db); await saveCommitment(db, day, 'Manual', '09:00', '10:00');
     let input: any;
     const result = await generateToday(db, day, async request => { input = JSON.parse(request.input); return JSON.stringify({ items: [] }); }, signal, undefined,
       [{ title: 'Busy', start: '09:30', end: '15:30' }]);
     assert.equal(result, true); assert.equal(input.packed, true);
     assert.deepEqual(input.busyIntervals, [{ start: '09:00', end: '10:00' }, { start: '09:30', end: '15:30' }]);
     assert.equal(input.commitments, undefined);
-    assert.deepEqual((await loadToday(db, day)).commitments.map(c => ({ ...c })), [{ title: 'Manual', start: '09:00', end: '10:00' }]);
+    assert.deepEqual((await loadToday(db, day)).commitments.map(({ title, start, end }) => ({ title, start, end })), [{ title: 'Manual', start: '09:00', end: '10:00' }]);
   } finally { sql.close(); }
 });
 
@@ -170,4 +171,66 @@ test('picker lifecycle consumes its return regardless of result and active event
   }
   const failed = createPickerLifecycle(); failed.start(); failed.finish('active');
   assert.equal(failed.transition('background'), false);
+});
+
+test('capture without a calendar, review a goal suggestion, and complete a kept task in the Inbox database', async () => {
+  const { db, sql } = setup();
+  try {
+    await migrate(db);
+    await addTask(db, 'capture', { title: 'Send agenda', kind: 'task', dueDate: null, goalId: null });
+    await addTask(db, 'goal', { title: 'Plan a trip', kind: 'goal', dueDate: null, goalId: null });
+    await generateToday(db, day, response(item('capture'), {
+      taskId: 'goal', reason: 'long_term', optional: true, proposedTitle: 'List three destinations',
+    }), signal);
+    const [task, suggestion] = (await loadToday(db, day)).entries;
+    await assert.rejects(completeTodayTask(db, day, task.entryId), /no longer open/);
+    await decideToday(db, day, task.entryId, 'keep');
+    await completeTodayTask(db, day, task.entryId);
+    await assert.rejects(completeTodayTask(db, day, task.entryId), /no longer open/);
+    assert.equal((await listTasks(db)).find(result => result.id === 'capture')?.status, 'done');
+    assert.equal((await loadToday(db, day)).entries[0].accepted, true);
+    await decideToday(db, day, suggestion.entryId, 'keep');
+    assert.equal((await listTasks(db)).find(result => result.goalId === 'goal')?.title, 'List three destinations');
+  } finally { sql.close(); }
+});
+
+test('an all-day busy block survives a limited-view feed and the user can override packed capacity', async () => {
+  const { db, sql } = setup();
+  try {
+    await seed(db);
+    const allDay = 'BEGIN:VEVENT\nUID:day\nDTSTART;VALUE=DATE:20300101\nDTEND;VALUE=DATE:20300102\nEND:VEVENT\n';
+    const timed = 'BEGIN:VEVENT\nUID:timed\nDTSTART:20300101T100000\nDTEND:20300101T110000\nEND:VEVENT\n';
+    const parse = (events: string) => parseBusy(`BEGIN:VCALENDAR\nVERSION:2.0\n${events}END:VCALENDAR\n`, day);
+    assert.deepEqual(parse(allDay), [{ title: 'Busy', start: '00:00', end: '24:00' }]);
+    assert.deepEqual(parse(timed), [{ title: 'Busy', start: '10:00', end: '11:00' }]);
+    const busyTimes = parse(allDay + timed);
+    const provider = (override: boolean) => async ({ input }: { input: string }) => {
+      const context = JSON.parse(input);
+      assert.equal(context.packed, !override);
+      assert.equal(context.capacityOverride, override ? true : undefined);
+      assert.deepEqual(context.busyIntervals, [{ start: '00:00', end: '24:00' }]);
+      return JSON.stringify({ items: [item('a')] });
+    };
+    // Capture the provider input separately, since draftToday intentionally handles provider errors.
+    let received = false;
+    assert.equal(await generateToday(db, day, async request => {
+      const output = await provider(false)(request);
+      received = true;
+      return output;
+    }, signal, undefined, busyTimes), false);
+    assert.equal(received, true);
+    assert.equal(await generateToday(db, day, provider(true), signal, undefined, busyTimes, true), true);
+    assert.equal((await loadToday(db, day)).entries[0].taskId, 'a');
+  } finally { sql.close(); }
+});
+
+test('editing a manual commitment updates its original row for today', async () => {
+  const { db, sql } = setup();
+  try {
+    await migrate(db);
+    await saveCommitment(db, day, 'Appointment', '09:00', '10:00');
+    const [original] = (await loadToday(db, day)).commitments;
+    await saveCommitment(db, day, 'Appointment', '10:00', '11:00', original.id);
+    assert.deepEqual((await loadToday(db, day)).commitments.map(row => ({ ...row })), [{ ...original, start: '10:00', end: '11:00' }]);
+  } finally { sql.close(); }
 });
