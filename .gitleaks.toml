@@ -1,0 +1,9 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = 'Static SecureStore preference name, not a credential'
+condition = 'AND'
+paths = ['''(^|/)ChatGPTProof\.tsx$''']
+regexTarget = 'match'
+regexes = ["""attemptKey = 'daily-planner[.]synthetic-proof-attempted[.]v1'"""]
