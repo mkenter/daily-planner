@@ -1,0 +1,16 @@
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks-system
+        pass_filenames: false
+        always_run: true
+        args: [--config=.gitleaks.toml, --gitleaks-ignore-path=/dev/null, --ignore-gitleaks-allow]
+  - repo: local
+    hooks:
+      - id: credential-paths
+        name: Reject credential paths
+        entry: scripts/secret-scan.sh paths-staged
+        language: system
+        pass_filenames: false
+        always_run: true

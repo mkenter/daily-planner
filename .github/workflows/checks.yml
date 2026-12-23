@@ -15,41 +15,17 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-      - name: Install Gitleaks 8.30.1
-        run: |
-          mkdir -p "$RUNNER_TEMP/gitleaks-bin"
-          GOBIN="$RUNNER_TEMP/gitleaks-bin" go install -ldflags "-X github.com/zricethezav/gitleaks/v8/version.Version=8.30.1" github.com/zricethezav/gitleaks/v8@v8.30.1
-          echo "$RUNNER_TEMP/gitleaks-bin" >> "$GITHUB_PATH"
-      - name: Scan tracked files and commit history
-        shell: bash
-        run: |
-          set -euo pipefail
-          paths=$(mktemp)
-          config=$(mktemp)
-          trap 'rm -f "$paths" "$config"' EXIT
-          git ls-files -z > "$paths"
-          git log --format= --name-only -z --no-renames HEAD >> "$paths"
-          node - "$paths" <<'NODE'
-          const fs = require('fs');
-          const paths = fs.readFileSync(process.argv[2], 'utf8').split('\0').filter(Boolean);
-          if (paths.some(path => path.split('/').some((part, index, parts) =>
-            (/^\.env(?:\.|$)/i.test(part) && !(part === '.env.example' && index === parts.length - 1)) || /\.(?:jks|keystore)$/i.test(part)
-          ))) {
-            console.error('Credential file path detected.');
-            process.exit(1);
-          }
-          NODE
-          cat > "$config" <<'CONFIG'
-          [extend]
-          useDefault = true
-          [[allowlists]]
-          description = 'Static SecureStore preference name, not a credential'
-          condition = 'AND'
-          paths = ["""(^|/)ChatGPTProof[.]tsx$"""]
-          regexTarget = 'match'
-          regexes = ["""attemptKey = 'daily-planner[.]synthetic-proof-attempted[.]v1'"""]
-          CONFIG
-          gitleaks git --config "$config" --gitleaks-ignore-path /dev/null --ignore-gitleaks-allow --redact=100 --no-banner
+      - name: Gitleaks
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_CONFIG: .gitleaks.toml
+          GITLEAKS_ENABLE_COMMENTS: false
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: false
+          GITLEAKS_ENABLE_SUMMARY: false
+      - name: Scan full history and credential paths
+        run: ./scripts/secret-scan.sh history
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24

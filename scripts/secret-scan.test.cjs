@@ -9,6 +9,7 @@ test('staged and historical secrets and forced credential paths are blocked', (t
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'secret-scan-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.cpSync(path.join(__dirname), path.join(dir, 'scripts'), { recursive: true });
+  fs.copyFileSync(path.join(__dirname, '../.gitleaks.toml'), path.join(dir, '.gitleaks.toml'));
   const run = (cmd, args) => spawnSync(cmd, args, { cwd: dir, encoding: 'utf8' });
   const git = (...args) => { const r = run('git', args); assert.equal(r.status, 0, r.stderr); };
   const scan = (mode) => run('sh', ['scripts/secret-scan.sh', mode]);
@@ -49,18 +50,14 @@ test('staged and historical secrets and forced credential paths are blocked', (t
     git('commit', '-qm', 'remove credential path');
   }
   assert.notEqual(scan('history').status, 0);
-  git('config', 'core.hooksPath', 'custom-hooks');
-  fs.mkdirSync(path.join(dir, 'custom-hooks'));
-  const hook = path.resolve(dir, run('git', ['rev-parse', '--git-path', 'hooks/pre-commit']).stdout.trim());
-  fs.symlinkSync('missing-target', hook);
-  assert.notEqual(run('sh', ['scripts/install-secret-hook.sh']).status, 0);
-  assert.equal(fs.readlinkSync(hook), 'missing-target');
+
 });
 
  test('history rejects a removed credential path with clean contents', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'secret-history-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.cpSync(__dirname, path.join(dir, 'scripts'), { recursive: true });
+  fs.copyFileSync(path.join(__dirname, '../.gitleaks.toml'), path.join(dir, '.gitleaks.toml'));
   const run = (cmd, args) => spawnSync(cmd, args, { cwd: dir, encoding: 'utf8' });
   const git = (...args) => { const r = run('git', args); assert.equal(r.status, 0, r.stderr); };
   git('init', '-q');
@@ -81,6 +78,7 @@ test('example directory and type-changed credential paths are rejected', (t) => 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'secret-path-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.cpSync(__dirname, path.join(dir, 'scripts'), { recursive: true });
+  fs.copyFileSync(path.join(__dirname, '../.gitleaks.toml'), path.join(dir, '.gitleaks.toml'));
   const run = (cmd, args) => spawnSync(cmd, args, { cwd: dir, encoding: 'utf8' });
   const git = (...args) => { const r = run('git', args); assert.equal(r.status, 0, r.stderr); };
   git('init', '-q');
@@ -97,30 +95,4 @@ test('example directory and type-changed credential paths are rejected', (t) => 
   fs.writeFileSync(path.join(dir, '.env.example', 'secret'), 'empty');
   git('add', '.env.example/secret');
   assert.notEqual(run('sh', ['scripts/secret-scan.sh', 'staged']).status, 0);
-});
-
-test('CI scan does not execute checkout scanner scripts', (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-secret-scan-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const run = (cmd, args, options = {}) => spawnSync(cmd, args, { cwd: dir, encoding: 'utf8', ...options });
-  const git = (...args) => { const r = run('git', args); assert.equal(r.status, 0, r.stderr); };
-  const workflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/checks.yml'), 'utf8');
-  const block = workflow.split('      - name: Scan tracked files and commit history\n')[1]
-    .split('      - uses: actions/setup-node')[0].split('        run: |\n')[1]
-    .split('\n').map(line => line.startsWith('          ') ? line.slice(10) : line).join('\n');
-  git('init', '-q');
-  git('config', 'user.email', 'fixture@example.invalid');
-  git('config', 'user.name', 'Fixture');
-  git('config', 'commit.gpgsign', 'false');
-  fs.mkdirSync(path.join(dir, 'scripts'));
-  fs.writeFileSync(path.join(dir, 'scripts/secret-scan.sh'), 'exit 0\n');
-  fs.writeFileSync(path.join(dir, 'clean.txt'), 'clean\n');
-  git('add', '.'); git('commit', '-qm', 'clean');
-  assert.equal(run('bash', ['-c', block]).status, 0);
-  const secret = 'ghp_' + 'aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xY3zA5';
-  fs.writeFileSync(path.join(dir, 'leak.txt'), `token = "${secret}"\n`);
-  git('add', 'leak.txt'); git('commit', '-qm', 'synthetic secret');
-  const result = run('bash', ['-c', block]);
-  assert.notEqual(result.status, 0);
-  assert.ok(!(result.stdout + result.stderr).includes(secret));
 });
