@@ -28,6 +28,7 @@ export async function draftToday(input: PlanningInput, provider: DraftProvider, 
     for (const item of result.items) {
       const task = eligible.find(t => t.id === item.taskId);
       if (!task || seen.has(item.taskId)) return fallback();
+      if (input.packed && (!task.dueDate || task.dueDate > input.today)) return fallback();
       if (item.proposedTitle && (task.kind !== 'goal' || !item.optional || item.reason !== 'long_term')) return fallback();
       seen.add(item.taskId);
       if (task.dueDate === null && (task.kind === 'goal' || task.kind === 'next_action') && !item.optional) return fallback();

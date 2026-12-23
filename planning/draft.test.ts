@@ -21,9 +21,16 @@ test('rejects packed extras, excluded tasks, excess optional steps and invented 
   }
 });
 test('packed days can retain essential deadline work', async () => {
-  const result = await draftToday({ ...input, packed: true }, response([item('follow')]), signal);
+  const result = await draftToday({ ...input, today: '2030-01-10', packed: true }, response([item('follow')]), signal);
   assert.equal(result.status, 'ready');
   assert.deepEqual(result.items.map(i => i.taskId), ['follow']);
+});
+test('packed days reject undated and future work labelled as progress', async () => {
+  const undated = { ...input.tasks[0], id: 'undated', dueDate: null };
+  for (const task of [undated, input.tasks[0]]) {
+    const result = await draftToday({ ...input, packed: true, tasks: [task] }, response([{ taskId: task.id, optional: false, reason: 'progress' }]), signal);
+    assert.equal(result.status, 'unavailable');
+  }
 });
 test('retains commitments on malformed, failed or interrupted responses', async () => {
   const controller = new AbortController();
