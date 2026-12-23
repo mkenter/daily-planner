@@ -137,3 +137,15 @@ test('automatic refresh clears only a recovered load error', async () => {
   await automaticRefresh(async () => {}, setError);
   assert.equal(error, 'A valid draft was unavailable.');
 });
+test('calendar busy time affects capacity and is sent only as anonymous intervals on draft', async () => {
+  const { db, sql } = setup();
+  try {
+    await seed(db); await addCommitment(db, day, 'Manual', '09:00', '10:00');
+    let input: any;
+    const result = await generateToday(db, day, async request => { input = JSON.parse(request.input); return JSON.stringify({ items: [] }); }, signal, undefined,
+      [{ title: 'Busy', start: '09:30', end: '15:30' }]);
+    assert.equal(result, true); assert.equal(input.packed, true);
+    assert.deepEqual(input.commitments, [{ title: 'Manual', start: '09:00', end: '10:00' }, { title: 'Busy', start: '09:30', end: '15:30' }]);
+    assert.deepEqual((await loadToday(db, day)).commitments.map(c => ({ ...c })), [{ title: 'Manual', start: '09:00', end: '10:00' }]);
+  } finally { sql.close(); }
+});
