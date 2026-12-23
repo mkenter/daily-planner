@@ -89,11 +89,17 @@ export function isPackedDay(commitments: Commitment[]): boolean {
   }
   return minutes >= 360;
 }
+export function activePlanEntries({ entries, tasks }: TodayState): Entry[] {
+  const archived = new Set(tasks.filter(task => task.status === 'archived').map(task => task.id));
+  return entries.filter(entry => !archived.has(entry.taskId));
+}
+
 export async function generateToday(db: TodayDatabase, day: string, provider: DraftProvider, signal: AbortSignal, swapId?: string, calendarBusy: Commitment[] = [], allowMore = false): Promise<boolean> {
   const state = await loadToday(db, day);
-  const target = swapId && state.entries.find(e => e.entryId === swapId && !e.accepted);
+  const activeEntries = activePlanEntries(state);
+  const target = swapId && activeEntries.find(e => e.entryId === swapId && !e.accepted);
   if (swapId && !target) throw new Error('This suggestion is no longer available.');
-  const protectedEntries = swapId ? state.entries : state.entries.filter(e => e.accepted);
+  const protectedEntries = swapId ? activeEntries : activeEntries.filter(e => e.accepted);
   const remaining = maxTodayEntries - protectedEntries.length + (target ? 1 : 0);
   if (remaining <= 0) return false;
   const excluded = new Set(protectedEntries.map(e => e.taskId));
@@ -111,6 +117,11 @@ export async function generateToday(db: TodayDatabase, day: string, provider: Dr
   await transaction(db, async () => {
     const current = await loadToday(db, day);
     if (JSON.stringify(current) !== JSON.stringify(state)) throw new Error('Today changed while the draft was being generated. Please request it again.');
+    if (items.length) {
+      // Reopening an archived task after redrafting must not overfill the plan.
+      await db.runAsync(`DELETE FROM today_entries WHERE local_date = ?
+        AND task_id IN (SELECT id FROM tasks WHERE status = 'archived')`, day);
+    }
     if (swapId) await db.runAsync('DELETE FROM today_entries WHERE local_date = ? AND entry_id = ? AND accepted = 0', day, swapId);
     else await db.runAsync('DELETE FROM today_entries WHERE local_date = ? AND accepted = 0', day);
     for (const item of items) await insertEntry(db, day, item);
@@ -120,7 +131,7 @@ export async function generateToday(db: TodayDatabase, day: string, provider: Dr
 export async function decideToday(db: TodayDatabase, day: string, entryId: string, decision: 'keep' | 'not_today'): Promise<void> {
   await transaction(db, async () => {
     const state = await loadToday(db, day);
-    const entry = state.entries.find(e => e.entryId === entryId && !e.accepted);
+    const entry = activePlanEntries(state).find(e => e.entryId === entryId && !e.accepted);
     if (!entry) throw new Error('This suggestion is no longer available.');
     let taskId = entry.taskId;
     if (decision === 'keep' && entry.proposedTitle) {

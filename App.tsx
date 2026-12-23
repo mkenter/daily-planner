@@ -211,7 +211,7 @@ export default function App() {
         </Detail>}
         {taskMenu && <TaskActions key={taskMenu.id} task={taskMenu} busy={working} error={taskError}
           onClose={() => setTaskMenu(null)} onEdit={() => { setTaskEditor(taskMenu); setTaskMenu(null); }}
-          onStatus={status => void updateTaskFromMenu(status)} onDelete={() => void updateTaskFromMenu()} />}
+          onClearError={() => setTaskError('')} onStatus={status => void updateTaskFromMenu(status)} onDelete={() => void updateTaskFromMenu()} />}
         {intentionsOpen && <Detail title="Daily intentions" onClose={() => { resetIntentionForm(); setIntentionsOpen(false); }} busy={working}
           onShow={showIntentionForm ? () => intentionInput.current?.focus() : undefined}>
           {intentions.length === 0 && <Copy tone="muted">Choose something to keep in mind today.</Copy>}

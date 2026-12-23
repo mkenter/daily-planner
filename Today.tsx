@@ -8,7 +8,7 @@ import { readSources, saveSources, refreshSavedSources, validateUrl, parseBusy, 
 import { chatGPTSession } from './chatgpt/android';
 import type { Requester } from './chatgpt/oauth';
 import { createPlannerProvider } from './planning/provider';
-import { saveCommitment, automaticRefresh, completeTodayTask, decideToday, generateToday, isPackedDay, loadToday, localDate, maxTodayEntries, runTodayAction, shouldRefreshCalendarOnOpen, createPickerLifecycle, type TodayDatabase, type TodayState } from './planning/today';
+import { saveCommitment, activePlanEntries, automaticRefresh, completeTodayTask, decideToday, generateToday, isPackedDay, loadToday, localDate, maxTodayEntries, runTodayAction, shouldRefreshCalendarOnOpen, createPickerLifecycle, type TodayDatabase, type TodayState } from './planning/today';
 
 import { useChatGPT } from './ChatGPTSettings';
 import type { Intention, Task } from './storage/contracts';
@@ -206,9 +206,9 @@ export function Today({ db, page, intentions, taskRevision, calendarOpen, onClos
   </Detail>;
   if (page !== 'Today') return null;
 
-  const accepted = state?.entries.filter(entry => entry.accepted) ?? [];
-  const visibleAccepted = accepted.filter(entry => state?.tasks.find(task => task.id === entry.taskId)?.status !== 'archived');
-  const review = state?.entries.filter(entry => !entry.accepted) ?? [];
+  const activeEntries = state ? activePlanEntries(state) : [];
+  const accepted = activeEntries.filter(entry => entry.accepted);
+  const review = activeEntries.filter(entry => !entry.accepted);
   const selectedSuggestion = review.find(entry => entry.entryId === reviewId);
   const suggestedTask = state?.tasks.find(task => task.id === selectedSuggestion?.taskId);
   const hasOpenTasks = state?.tasks.some(task => task.status === 'open');
@@ -224,9 +224,9 @@ export function Today({ db, page, intentions, taskRevision, calendarOpen, onClos
     <Copy tone="muted">{date.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</Copy>
     <Section title="Plan">
       {!state && !error && <Copy tone="muted">Loading your plan…</Copy>}
-      {state && !hasOpenTasks && !visibleAccepted.length && !review.length &&
+      {state && !hasOpenTasks && !accepted.length && !review.length &&
         <Copy tone="muted">Tap + to capture a task.</Copy>}
-      {visibleAccepted.map(entry => {
+      {accepted.map(entry => {
         const task = state?.tasks.find(item => item.id === entry.taskId);
         const done = task?.status === 'done';
         return <ListRow key={entry.entryId} title={task?.title ?? 'Unavailable task'}
@@ -244,7 +244,7 @@ export function Today({ db, page, intentions, taskRevision, calendarOpen, onClos
           subtitle={entry.proposedTitle ? `Next action for ${task?.title ?? 'goal'}` : entry.whyNow}
           onPress={() => setReviewId(entry.entryId)} />;
       })}
-      {hasOpenTasks && !hasDraftCandidates && !visibleAccepted.length && !review.length &&
+      {hasOpenTasks && !hasDraftCandidates && !accepted.length && !review.length &&
         <Copy tone="muted">No more tasks to plan today.</Copy>}
       {!!(error || draftMessage) && <Copy tone={error ? 'error' : 'muted'} accessibilityLiveRegion="polite">{error || draftMessage}</Copy>}
       {packed && <>

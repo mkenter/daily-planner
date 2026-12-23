@@ -4,22 +4,23 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import type { Task, TaskStatus } from './storage/contracts';
 import { Action, Copy, ListRow, layout, useTheme } from './ui';
 
-export function TaskActions({ task, busy, error, onClose, onEdit, onStatus, onDelete }: {
+export function TaskActions({ task, busy, error, onClose, onEdit, onStatus, onDelete, onClearError }: {
   task: Task; busy: boolean; error: string; onClose: () => void; onEdit: () => void;
-  onStatus: (status: TaskStatus) => void; onDelete: () => void;
+  onStatus: (status: TaskStatus) => void; onDelete: () => void; onClearError: () => void;
 }) {
   const { colors } = useTheme();
   const [confirm, setConfirm] = useState(false);
   function back() {
     if (busy) return;
-    if (confirm) setConfirm(false);
+    if (confirm) { onClearError(); setConfirm(false); }
     else onClose();
   }
 
   return <Modal transparent animationType="slide" statusBarTranslucent navigationBarTranslucent onRequestClose={back}>
     <SafeAreaProvider>
       <SafeAreaView edges={['top', 'right', 'left', 'bottom']} style={{ flex: 1, backgroundColor: '#0007', justifyContent: 'flex-end' }}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Dismiss task actions" style={{ flex: 1 }} onPress={back} />
+        <Pressable accessibilityRole="button" accessibilityLabel="Dismiss task actions" disabled={busy}
+          accessibilityState={{ disabled: busy }} style={{ flex: 1 }} onPress={back} />
         <View accessibilityViewIsModal style={{ maxHeight: '90%', backgroundColor: colors.background, borderTopLeftRadius: 16, borderTopRightRadius: 16 }}>
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16 }}>
             <Copy tone="heading" accessibilityRole="header">{confirm ? 'Delete this item?' : task.title}</Copy>
@@ -35,7 +36,7 @@ export function TaskActions({ task, busy, error, onClose, onEdit, onStatus, onDe
               {task.status !== 'waiting' && <ListRow title="Mark waiting" disabled={busy} onPress={() => onStatus('waiting')} />}
               {task.status !== 'done' && <ListRow title="Mark done" disabled={busy} onPress={() => onStatus('done')} />}
               {task.status !== 'archived' && <ListRow title="Archive" disabled={busy} onPress={() => onStatus('archived')} />}
-              <ListRow title="Delete" disabled={busy} onPress={() => setConfirm(true)} />
+              <ListRow title="Delete" disabled={busy} onPress={() => { onClearError(); setConfirm(true); }} />
               <Action label="Close" disabled={busy} onPress={back} />
             </>}
             {!!error && <Copy tone="error" accessibilityRole="alert">{error}</Copy>}

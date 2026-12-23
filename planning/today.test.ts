@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { migrate } from '../storage/migrations';
 import { addTask, listTasks, setTaskStatus } from '../storage/tasks';
 import { readSources, refreshSavedSources, refreshSources, saveSources } from '../calendar/calendar';
-import { completeTodayTask, deletePlannerTask, saveCommitment, decideToday, generateToday, loadToday, shouldRefreshCalendarOnOpen, createPickerLifecycle, type TodayDatabase } from './today';
+import { activePlanEntries, completeTodayTask, deletePlannerTask, saveCommitment, decideToday, generateToday, loadToday, shouldRefreshCalendarOnOpen, createPickerLifecycle, type TodayDatabase } from './today';
 
 const day = '2030-01-01';
 const signal = new AbortController().signal;
@@ -231,6 +231,7 @@ test('capture without a calendar, review a goal suggestion, and complete a kept 
     await assert.rejects(completeTodayTask(db, day, task.entryId, false), /no longer done/);
     await setTaskStatus(db, 'capture', 'waiting');
     await completeTodayTask(db, day, task.entryId);
+    assert.equal((await listTasks(db)).find(result => result.id === 'capture')?.status, 'done');
     await setTaskStatus(db, 'capture', 'archived');
     await assert.rejects(completeTodayTask(db, day, task.entryId, false), /no longer done/);
     assert.equal((await loadToday(db, day)).entries[0].accepted, true);
@@ -334,5 +335,35 @@ test('deleting a goal removes its plan references and preserves linked actions, 
     assert.deepEqual(after.entries, []);
     assert.deepEqual(after.decisions, []);
     assert.deepEqual(sql.prepare('PRAGMA foreign_key_check').all(), []);
+  } finally { sql.close(); }
+});
+
+
+test('archiving one of five kept items frees a draft slot and reopening it does not overfill Today', async () => {
+  const { db, sql } = setup();
+  try {
+    await migrate(db);
+    const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
+    for (const id of ids) await addTask(db, id, { title: id, kind: 'task', dueDate: null, goalId: null });
+    await generateToday(db, day, response(...ids.slice(0, 5).map(item)), signal);
+    for (const entry of (await loadToday(db, day)).entries) await decideToday(db, day, entry.entryId, 'keep');
+    await setTaskStatus(db, 'a', 'archived');
+    assert.equal(activePlanEntries(await loadToday(db, day)).length, 4);
+
+    let candidates: string[] = [];
+    assert.equal(await generateToday(db, day, async request => {
+      candidates = JSON.parse(request.input).tasks.map((task: { id: string }) => task.id);
+      return JSON.stringify({ items: [item('f')] });
+    }, signal), true);
+    assert.deepEqual(candidates, ['f']);
+    const state = await loadToday(db, day);
+    const replacement = state.entries.find(entry => entry.taskId === 'f')!;
+    await decideToday(db, day, replacement.entryId, 'keep');
+    await setTaskStatus(db, 'a', 'open');
+
+    const restored = await loadToday(db, day);
+    assert.deepEqual(activePlanEntries(restored).map(entry => entry.taskId), ids.slice(1));
+    assert.equal(restored.tasks.find(task => task.id === 'a')?.status, 'open');
+    assert.equal(restored.decisions.find(decision => decision.taskId === 'a')?.decision, 'keep');
   } finally { sql.close(); }
 });
