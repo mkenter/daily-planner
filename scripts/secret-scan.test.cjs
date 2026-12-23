@@ -124,3 +124,9 @@ test('history rejects a credential path introduced only in a merge', (t) => {
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /Credential file path detected/);
 });
+
+test('usage lists the path-only hook mode', () => {
+  const result = spawnSync('sh', [path.join(__dirname, 'secret-scan.sh'), 'invalid'], { encoding: 'utf8' });
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /staged\|paths-staged\|history/);
+});

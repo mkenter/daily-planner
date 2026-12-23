@@ -22,7 +22,7 @@ case "$mode" in
     node scripts/secret-paths.cjs < "$paths"
     rm -f "$paths"
     trap - EXIT HUP INT TERM ;;
-  *) echo 'Usage: secret-scan.sh [staged|history]' >&2; exit 2 ;;
+  *) echo 'Usage: secret-scan.sh [staged|paths-staged|history]' >&2; exit 2 ;;
 esac
 [ "$mode" = paths-staged ] && exit 0
 # Override repository and environment configuration and inline allow comments.
