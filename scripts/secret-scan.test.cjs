@@ -96,3 +96,31 @@ test('example directory and type-changed credential paths are rejected', (t) => 
   git('add', '.env.example/secret');
   assert.notEqual(run('sh', ['scripts/secret-scan.sh', 'staged']).status, 0);
 });
+
+test('history rejects a credential path introduced only in a merge', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'secret-merge-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.cpSync(__dirname, path.join(dir, 'scripts'), { recursive: true });
+  fs.copyFileSync(path.join(__dirname, '../.gitleaks.toml'), path.join(dir, '.gitleaks.toml'));
+  const run = (cmd, args) => spawnSync(cmd, args, { cwd: dir, encoding: 'utf8' });
+  const git = (...args) => { const r = run('git', args); assert.equal(r.status, 0, r.stderr); };
+  git('init', '-q');
+  git('config', 'user.email', 'fixture@example.invalid');
+  git('config', 'user.name', 'Fixture');
+  git('config', 'commit.gpgsign', 'false');
+  fs.writeFileSync(path.join(dir, 'base'), 'base');
+  git('add', 'base'); git('commit', '-qm', 'base');
+  git('checkout', '-qb', 'side');
+  fs.writeFileSync(path.join(dir, 'side'), 'side');
+  git('add', 'side'); git('commit', '-qm', 'side');
+  git('checkout', '-q', '-');
+  fs.writeFileSync(path.join(dir, 'main'), 'main');
+  git('add', 'main'); git('commit', '-qm', 'main');
+  git('merge', '--no-ff', '--no-commit', 'side');
+  fs.writeFileSync(path.join(dir, '.env.merge'), 'empty');
+  git('add', '.env.merge'); git('commit', '-qm', 'merge');
+  git('rm', '-q', '.env.merge');
+  const result = run('sh', ['scripts/secret-scan.sh', 'history']);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Credential file path detected/);
+});

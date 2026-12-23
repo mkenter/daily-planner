@@ -18,7 +18,7 @@ case "$mode" in
     paths=$(mktemp)
     trap 'rm -f "$paths"' EXIT HUP INT TERM
     git ls-files -z > "$paths"
-    git log --format= --name-only -z --no-renames HEAD >> "$paths"
+    git log --format= --name-only -z --no-renames -m HEAD >> "$paths"
     node scripts/secret-paths.cjs < "$paths"
     rm -f "$paths"
     trap - EXIT HUP INT TERM ;;
