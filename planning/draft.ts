@@ -8,7 +8,7 @@ export type DraftResult = { status: 'ready'; items: DraftItem[]; commitments: Co
 export type DraftProvider = (request: { instructions: string; input: string }, signal: AbortSignal) => Promise<string>;
 
 const schema = z.object({ items: z.array(z.object({ taskId: z.string().min(1), reason: z.enum(['deadline', 'progress', 'long_term']), optional: z.boolean() }).strict()).max(5) }).strict();
-export const instructions = `Draft a short Today list using only the supplied eligible task IDs, real deadlines, commitments and recent decisions. Choose a supported reason: deadline only for a task with a deadline, progress for a non-optional task, or long_term for an optional undated step. On a packed day propose no extras. On a light day include at most one optional undated long-term step. Return JSON with items containing taskId, reason and optional. These are drafts, never edits.`;
+export const instructions = `Draft a Today list of at most five items using only the supplied eligible task IDs, real deadlines, commitments and recent decisions. Choose a supported reason: deadline only for a task with a deadline, progress for a non-optional task, or long_term for an optional undated step. On a packed day propose no extras. On a light day include at most one optional undated long-term step. Return JSON with items containing taskId, reason and optional. These are drafts, never edits.`;
 
 // The provider is injected deliberately: the synthetic account proof does not establish
 // authorization to send planner data or incur separate API billing.

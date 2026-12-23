@@ -13,7 +13,7 @@ export function createPlannerProvider(request: Requester, token: string, allowan
       body: JSON.stringify({ model: chatGPTInference.model, reasoning: { effort: chatGPTInference.reasoningEffort }, store: false, stream: true,
         instructions: prompt.instructions, input: [{ role: 'user', content: prompt.input }],
         text: { format: { type: 'json_schema', name: 'today_draft', strict: true, schema: {
-          type: 'object', additionalProperties: false, required: ['items'], properties: { items: { type: 'array', items: {
+          type: 'object', additionalProperties: false, required: ['items'], properties: { items: { type: 'array', maxItems: 5, items: {
             type: 'object', additionalProperties: false, required: ['taskId', 'reason', 'optional'], properties: { taskId: { type: 'string' }, reason: { type: 'string', enum: ['deadline', 'progress', 'long_term'] }, optional: { type: 'boolean' } },
           } } },
         } } },

@@ -11,6 +11,9 @@ test('requires allowance approval and uses the selected account model and stream
     assert.equal(body.model, 'gpt-6-luna');
     assert.equal(body.reasoning.effort, 'low');
     assert.equal(body.store, false);
+    assert.equal(body.instructions, 'test');
+    assert.deepEqual(body.input, [{ role: 'user', content: '{}' }]);
+    assert.equal(body.text.format.schema.properties.items.maxItems, 5);
     return new Response('data: {"type":"response.output_text.delta","delta":"{\\"items\\":[]}"}\n\ndata: {"type":"response.completed","response":{"status":"completed"}}\n\n');
   };
   const prompt = { instructions: 'test', input: '{}' };
