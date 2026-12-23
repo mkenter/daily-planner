@@ -8,7 +8,14 @@ fi
 mode=${1:-staged}
 case "$mode" in
   staged) git diff --cached --name-only --diff-filter=ACMR -z | node scripts/secret-paths.cjs ;;
-  history) git ls-files -z | node scripts/secret-paths.cjs ;;
+  history)
+    paths=$(mktemp)
+    trap 'rm -f "$paths"' EXIT HUP INT TERM
+    git ls-files -z > "$paths"
+    git log --format= --name-only -z --no-renames HEAD >> "$paths"
+    node scripts/secret-paths.cjs < "$paths"
+    rm -f "$paths"
+    trap - EXIT HUP INT TERM ;;
   *) echo 'Usage: secret-scan.sh [staged|history]' >&2; exit 2 ;;
 esac
 # Override repository and environment configuration and inline allow comments.

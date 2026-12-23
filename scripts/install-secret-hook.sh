@@ -2,7 +2,7 @@
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 hook=$(git rev-parse --git-path hooks/pre-commit)
-if [ -e "$hook" ]; then
+if [ -e "$hook" ] || [ -L "$hook" ]; then
   echo "A pre-commit hook already exists at $hook; integrate scripts/secret-scan.sh staged manually." >&2
   exit 1
 fi

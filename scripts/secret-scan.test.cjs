@@ -32,7 +32,43 @@ test('staged and historical secrets and forced credential paths are blocked', (t
   git('commit', '-qm', 'remove synthetic secret');
   assert.equal(scan('staged').status, 0);
   assert.notEqual(scan('history').status, 0);
+  fs.writeFileSync(path.join(dir, '.gitignore'), '.env*\n*.jks\n*.keystore\n!.env.example\n');
+  fs.writeFileSync(path.join(dir, '.env.example'), 'example\n');
+  git('add', '.gitignore', '.env.example');
+  assert.equal(scan('staged').status, 0);
+  git('commit', '-qm', 'ignore policy');
+  for (const name of ['.env.local', 'test.jks', 'test.keystore']) {
+    fs.writeFileSync(path.join(dir, name), 'empty\n');
+    assert.notEqual(run('git', ['add', name]).status, 0);
+    git('add', '-f', name);
+    assert.notEqual(scan('staged').status, 0);
+    git('commit', '-qm', 'credential path fixture');
+    git('rm', '-q', name);
+    git('commit', '-qm', 'remove credential path');
+  }
+  assert.notEqual(scan('history').status, 0);
+  const hook = path.join(dir, '.git', 'hooks', 'pre-commit');
+  fs.symlinkSync('missing-target', hook);
+  assert.notEqual(run('sh', ['scripts/install-secret-hook.sh']).status, 0);
+  assert.equal(fs.readlinkSync(hook), 'missing-target');
+});
+
+ test('history rejects a removed credential path with clean contents', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'secret-history-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.cpSync(__dirname, path.join(dir, 'scripts'), { recursive: true });
+  const run = (cmd, args) => spawnSync(cmd, args, { cwd: dir, encoding: 'utf8' });
+  const git = (...args) => { const r = run('git', args); assert.equal(r.status, 0, r.stderr); };
+  git('init', '-q');
+  git('config', 'user.email', 'fixture@example.invalid');
+  git('config', 'user.name', 'Fixture');
+  git('config', 'commit.gpgsign', 'false');
   fs.writeFileSync(path.join(dir, '.env.local'), 'empty\n');
-  git('add', '-f', '.env.local');
-  assert.notEqual(scan('staged').status, 0);
+  git('add', '.env.local');
+  git('commit', '-qm', 'add path');
+  git('rm', '-q', '.env.local');
+  git('commit', '-qm', 'remove path');
+  const result = run('sh', ['scripts/secret-scan.sh', 'history']);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Credential file path detected/);
 });
