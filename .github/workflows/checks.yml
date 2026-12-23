@@ -21,7 +21,35 @@ jobs:
           GOBIN="$RUNNER_TEMP/gitleaks-bin" go install -ldflags "-X github.com/zricethezav/gitleaks/v8/version.Version=8.30.1" github.com/zricethezav/gitleaks/v8@v8.30.1
           echo "$RUNNER_TEMP/gitleaks-bin" >> "$GITHUB_PATH"
       - name: Scan tracked files and commit history
-        run: ./scripts/secret-scan.sh history
+        shell: bash
+        run: |
+          set -euo pipefail
+          paths=$(mktemp)
+          config=$(mktemp)
+          trap 'rm -f "$paths" "$config"' EXIT
+          git ls-files -z > "$paths"
+          git log --format= --name-only -z --no-renames HEAD >> "$paths"
+          node - "$paths" <<'NODE'
+          const fs = require('fs');
+          const paths = fs.readFileSync(process.argv[2], 'utf8').split('\0').filter(Boolean);
+          if (paths.some(path => path.split('/').some((part, index, parts) =>
+            (/^\.env(?:\.|$)/i.test(part) && !(part === '.env.example' && index === parts.length - 1)) || /\.(?:jks|keystore)$/i.test(part)
+          ))) {
+            console.error('Credential file path detected.');
+            process.exit(1);
+          }
+          NODE
+          cat > "$config" <<'CONFIG'
+          [extend]
+          useDefault = true
+          [[allowlists]]
+          description = 'Static SecureStore preference name, not a credential'
+          condition = 'AND'
+          paths = ["""(^|/)ChatGPTProof[.]tsx$"""]
+          regexTarget = 'match'
+          regexes = ["""attemptKey = 'daily-planner[.]synthetic-proof-attempted[.]v1'"""]
+          CONFIG
+          gitleaks git --config "$config" --gitleaks-ignore-path /dev/null --ignore-gitleaks-allow --redact=100 --no-banner
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
