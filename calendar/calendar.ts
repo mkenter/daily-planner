@@ -4,7 +4,7 @@ import type { Commitment } from '../planning/draft';
 export const MAX_BYTES = 1024 * 1024;
 const MAX_OCCURRENCES = 20000;
 export type CalendarSnapshot = { day: string; intervals: Commitment[]; updated: number };
-export type CalendarSource = { id: string; url: string; snapshot?: CalendarSnapshot };
+export type CalendarSource = { id: string; url: string; snapshot?: CalendarSnapshot; failed?: boolean };
 export type CalendarStatus = 'disconnected' | 'fresh' | 'stale' | 'empty';
 export type CalendarView = { status: CalendarStatus; intervals: Commitment[]; updated?: number };
 export interface SecretStorage { getItemAsync(key: string): Promise<string | null>; setItemAsync(key: string, value: string): Promise<void>; }
@@ -57,7 +57,7 @@ export function parseBusy(data: string, day: string): Commitment[] {
     const tzid = property.getParameter('tzid');
     if (tzid && (typeof tzid !== 'string' || (!root.getTimeZoneByID(tzid) && !ICAL.TimezoneService.has(tzid)))) throw new Error('Missing timezone definition');
   }
-  const events = components.map(component => new ICAL.Event(component));
+  const events = components.map(component => new ICAL.Event(component, { exceptions: [] }));
   const masters = events.filter(event => !event.isRecurrenceException());
   const exceptions = events.filter(event => event.isRecurrenceException());
   const intervals: Commitment[] = [];
@@ -76,6 +76,7 @@ export function parseBusy(data: string, day: string): Commitment[] {
     if (property.getParameter('fbtype') === 'FREE') continue;
     for (const value of property.getValues()) { const period = value as ICAL.Period; addInterval(period.start, period.getEnd()); }
   }
+  let count = 0;
   for (const event of masters) {
     for (const exception of exceptions) if (exception.uid === event.uid) event.relateException(exception);
     if (!event.startDate || !event.endDate) throw new Error('Invalid event');
@@ -86,7 +87,7 @@ export function parseBusy(data: string, day: string): Commitment[] {
     // Include exceptions moved into today even when their original occurrence is later.
     for (const exception of exceptions) if (exception.uid === event.uid && exception.startDate && exception.endDate) add(exception, exception.startDate, exception.endDate);
     const iterator = event.iterator();
-    let count = 0; let occurrence: ICAL.Time | null;
+    let occurrence: ICAL.Time | null;
     while ((occurrence = iterator.next())) {
       if (++count > MAX_OCCURRENCES) throw new Error('Calendar recurrence limit exceeded');
       // Exceptions can move an occurrence; inspect all occurrences through the end of the day.
@@ -121,10 +122,10 @@ export async function downloadFeed(url: string, fetcher: FeedFetch): Promise<str
 export async function refreshSources(sources: CalendarSource[], day: string, fetcher: FeedFetch): Promise<{ sources: CalendarSource[]; view: CalendarView }> {
   let failed = false;
   const updated = await Promise.all(sources.map(async source => {
-    try { const feed = await downloadFeed(source.url, fetcher); return { ...source, snapshot: { day, intervals: parseBusy(feed, day), updated: Date.now() } }; }
-    catch { failed = true; return source; }
+    try { const feed = await downloadFeed(source.url, fetcher); return { ...source, snapshot: { day, intervals: parseBusy(feed, day), updated: Date.now() }, failed: false }; }
+    catch { failed = true; return { ...source, failed: true }; }
   }));
   const snapshots = updated.map(source => source.snapshot).filter((snapshot): snapshot is CalendarSnapshot => !!snapshot && snapshot.day === day);
   const intervals = mergeBusy(snapshots.flatMap(snapshot => snapshot.intervals));
-  return { sources: updated, view: { status: !sources.length ? 'disconnected' : failed ? 'stale' : intervals.length ? 'fresh' : 'empty', intervals, updated: snapshots.length ? Math.min(...snapshots.map(s => s.updated)) : undefined } };
+  return { sources: updated, view: { status: !sources.length ? 'disconnected' : failed ? 'stale' : intervals.length ? 'fresh' : 'empty', intervals, updated: snapshots.length ? Math.max(...snapshots.map(s => s.updated)) : undefined } };
 }

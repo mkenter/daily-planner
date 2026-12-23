@@ -77,11 +77,14 @@ export function Today({ db }: { db: TodayDatabase | null }) {
     <Text>Proton Calendar sharing links require a paid Proton plan. Create a limited-view link in Proton Calendar settings (proton.me/support/share-calendar-via-link). Anyone with the link can view availability: keep it private and revoke it in Proton when needed. Updates can take up to eight hours.</Text>
     <Text>If sharing links are unavailable, export a read-only ICS file from Proton Calendar and import it here. File imports are a snapshot for today; import again for updates or another day.</Text>
     {button('Import read-only ICS file', () => void run(async () => {
-      const selection = await DocumentPicker.getDocumentAsync({ type: ['text/calendar', 'text/plain', 'application/octet-stream'], copyToCacheDirectory: false });
+      const selection = await DocumentPicker.getDocumentAsync({ type: ['text/calendar', 'text/plain', 'application/octet-stream'], copyToCacheDirectory: true });
       if (selection.canceled) return;
       const file = new File(selection.assets[0].uri);
-      if (file.size > MAX_BYTES || selection.assets[0].size == null || selection.assets[0].size > MAX_BYTES) throw new Error('The calendar file is unavailable or too large.');
-      let intervals; try { intervals = parseBusy(await file.text(), localDate()); } catch { throw new Error('Could not read the calendar file.'); }
+      let intervals;
+      try {
+        if (!Number.isFinite(file.size) || file.size > MAX_BYTES || (selection.assets[0].size != null && selection.assets[0].size > MAX_BYTES)) throw new Error('The calendar file is unavailable or too large.');
+        intervals = parseBusy(await file.text(), localDate());
+      } catch { throw new Error('Could not read the calendar file.'); } finally { file.delete(); }
       const snapshot = { day: localDate(), intervals, updated: Date.now() };
       await SecureStore.setItemAsync('calendar-file-v1', JSON.stringify(snapshot)); setFileSnapshot(snapshot);
     }))}
@@ -102,7 +105,7 @@ export function Today({ db }: { db: TodayDatabase | null }) {
         await saveSources(SecureStore, sources); setSourceIds(sources.map(source => source.id));
         const snapshots = sources.map(source => source.snapshot).filter((snapshot): snapshot is CalendarSnapshot => !!snapshot && snapshot.day === localDate());
         const intervals = mergeBusy(snapshots.flatMap(snapshot => snapshot.intervals));
-        setCalendar({ status: sources.length ? 'stale' : 'disconnected', intervals, updated: snapshots.length ? Math.min(...snapshots.map(snapshot => snapshot.updated)) : undefined }); setCalendarDay(localDate());
+        setCalendar({ status: !sources.length ? 'disconnected' : sources.some(source => source.failed !== false || source.snapshot?.day !== localDate()) ? 'stale' : intervals.length ? 'fresh' : 'empty', intervals, updated: snapshots.length ? Math.max(...snapshots.map(snapshot => snapshot.updated)) : undefined }); setCalendarDay(localDate());
       });
     }))}</View>)}
     <Text>{calendar.status === 'disconnected' ? 'No calendar connected.' : calendar.status === 'stale' ? 'Calendar unavailable; showing last-known availability for today if available.' : calendar.status === 'empty' ? 'Calendar refreshed: no busy time today.' : 'Calendar availability refreshed.'}{calendar.updated ? ` Last successful refresh: ${new Date(calendar.updated).toLocaleString()}.` : ''}</Text>

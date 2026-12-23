@@ -26,7 +26,9 @@ test('UTC events and invalid calendar data', () => {
 test('fetch restricts links, redirects and response size', async () => {
   assert.throws(() => validateUrl('http://example.test/feed'));
   assert.throws(() => validateUrl('https://user:pass@example.test/'));
-  await assert.rejects(downloadFeed('https://example.test/feed', async (_url, init) => { assert.equal(init.redirect, 'error'); return new Response('x', {headers: {'content-length': String(MAX_BYTES + 1)}}); }));
+  let requestInit: RequestInit | undefined;
+  await assert.rejects(downloadFeed('https://example.test/feed', async (_url, init) => { requestInit = init; return new Response('x', {headers: {'content-length': String(MAX_BYTES + 1)}}); }));
+  assert.equal(requestInit?.redirect, 'error');
   await assert.rejects(downloadFeed('https://example.test/feed', async () => new Response(new Uint8Array(MAX_BYTES + 1))));
 });
 test('failed refresh retains last known anonymous data and distinguishes empty and disconnected', async () => {
@@ -55,4 +57,9 @@ test('VFREEBUSY periods exclude free time and include duration periods', () => {
     const input = calendar('BEGIN:VFREEBUSY\r\nUID:availability\r\nDTSTAMP:20261223T000000Z\r\nFREEBUSY:20261223T090000Z/PT1H\r\nFREEBUSY;FBTYPE=FREE:20261223T110000Z/20261223T120000Z\r\nEND:VFREEBUSY\r\n');
     assert.deepEqual(parseBusy(input, '2026-12-23'), [busy('09:00', '10:00')]);
   } finally { process.env.TZ = old; }
+});
+
+test('exceptions are restricted to their own UID', () => {
+  const input = calendar(event('UID:a\r\nDTSTART:20261223T090000\r\nDTEND:20261223T100000\r\nRRULE:FREQ=DAILY;COUNT=2\r\n') + event('UID:b\r\nDTSTART:20261223T090000\r\nDTEND:20261223T100000\r\nRRULE:FREQ=DAILY;COUNT=2\r\n') + event('UID:b\r\nRECURRENCE-ID:20261223T090000\r\nDTSTART:20261223T110000\r\nDTEND:20261223T120000\r\n'));
+  assert.deepEqual(parseBusy(input, '2026-12-23'), [busy('09:00','10:00'), busy('11:00','12:00')]);
 });
