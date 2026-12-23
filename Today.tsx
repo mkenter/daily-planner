@@ -12,13 +12,15 @@ import { saveCommitment, automaticRefresh, completeTodayTask, decideToday, gener
 
 import { useChatGPT } from './ChatGPTSettings';
 import type { Intention } from './storage/contracts';
-import { Action, Copy, Section, layout, useTheme } from './ui';
+import { Action, Copy, Detail, Glyph, IconAction, ListRow, Section, layout, useTheme } from './ui';
 
-export function Today({ db, page, intentions, onCapture, onSettings, working, onWorkingChange }: {
+export function Today({ db, page, intentions, taskRevision, calendarOpen, onCloseCalendar, onSettings, working, onWorkingChange }: {
   db: TodayDatabase | null;
   page: 'Today' | 'Inbox' | 'Settings';
   intentions: Intention[];
-  onCapture: () => void;
+  taskRevision: number;
+  calendarOpen: boolean;
+  onCloseCalendar: () => void;
   onSettings: () => void;
   working: boolean;
   onWorkingChange: (working: boolean) => void;
@@ -29,6 +31,7 @@ export function Today({ db, page, intentions, onCapture, onSettings, working, on
   const day = localDate(date);
   const [overrideDay, setOverrideDay] = useState('');
   const [manualOpen, setManualOpen] = useState(false);
+  const [reviewId, setReviewId] = useState<string | null>(null);
   const [commitmentId, setCommitmentId] = useState<string>();
   const [drafting, setDrafting] = useState(false);
   const [draftMessage, setDraftMessage] = useState('');
@@ -111,8 +114,8 @@ export function Today({ db, page, intentions, onCapture, onSettings, working, on
   }, [db, refresh, refreshCalendar]);
   useEffect(() => {
     if (page === 'Today') void refresh();
-  }, [page, refresh]);
-  useEffect(() => { setDraftMessage(''); }, [day, page]);
+  }, [page, refresh, taskRevision]);
+  useEffect(() => { setDraftMessage(''); setReviewId(null); }, [day, page, taskRevision]);
 
   async function run(work: () => Promise<void>, report = setError) {
     if (!db || working || lock.current) return;
@@ -153,8 +156,7 @@ export function Today({ db, page, intentions, onCapture, onSettings, working, on
     : calendar.status === 'disconnected' && fileSnapshot?.day !== day ? 'No calendar connected.'
     : !busyTimes.length ? 'No imported busy time today.' : null;
 
-  if (page === 'Inbox') return null;
-  if (page === 'Settings') return <Section title="Calendar">
+  if (calendarOpen) return <Detail title="Calendar" onClose={onCloseCalendar} busy={working}>
     <Copy tone="muted">{calendarStatus ?? 'Availability is up to date.'}</Copy>
     <Copy tone="muted">Use a private limited-view Proton Calendar link to import availability automatically. If link sharing is unavailable on your Proton plan, import a read-only ICS file for today.</Copy>
     <Copy tone="muted">Anyone with the link can view availability. Keep it private.</Copy>
@@ -199,10 +201,13 @@ export function Today({ db, page, intentions, onCapture, onSettings, working, on
     }, setSettingsError))}</View>)}
     {sourceIds.length > 0 && button('Refresh calendar', () => void run(refreshCalendar, setSettingsError), calendarLoading)}
     {!!(settingsError || calendarError) && <Copy tone="error" accessibilityRole="alert">{settingsError || calendarError}</Copy>}
-  </Section>;
+  </Detail>;
+  if (page !== 'Today') return null;
 
   const accepted = state?.entries.filter(entry => entry.accepted) ?? [];
   const review = state?.entries.filter(entry => !entry.accepted) ?? [];
+  const selectedSuggestion = review.find(entry => entry.entryId === reviewId);
+  const suggestedTask = state?.tasks.find(task => task.id === selectedSuggestion?.taskId);
   const hasOpenTasks = state?.tasks.some(task => task.status === 'open');
   const hasDraftCandidates = accepted.length < maxTodayEntries && state?.tasks.some(task => task.status === 'open'
     && !accepted.some(entry => entry.taskId === task.id)
@@ -212,65 +217,76 @@ export function Today({ db, page, intentions, onCapture, onSettings, working, on
     setManualError(''); setManualOpen(false); setCommitmentId(undefined); setTitle(''); setStart(''); setEnd('');
   }
 
-  return <>
+  return <View style={{ gap: 18 }}>
     <Copy tone="muted">{date.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</Copy>
-    {intentions.length > 0 && <View style={{ gap: 6, padding: 12, borderRadius: 8, backgroundColor: colors.tint }}>
-      <Copy tone="muted" accessibilityRole="header">{intentions.length > 1 ? 'Intentions' : 'Intention'}</Copy>
-      {intentions.slice(0, 2).map(item => <Copy key={item.id}>{item.text}</Copy>)}
-    </View>}
-    <Section title="Your plan">
+    <Section title="Plan">
       {!state && !error && <Copy tone="muted">Loading your plan…</Copy>}
       {state && !hasOpenTasks && !accepted.length && !review.length &&
-        <Copy tone="muted">Add a task to start planning your day.</Copy>}
+        <Copy tone="muted">Tap + to capture a task.</Copy>}
       {accepted.map(entry => {
         const task = state?.tasks.find(item => item.id === entry.taskId);
-        return <View key={entry.entryId} style={layout.stack}>
-          <Copy>{task?.title ?? 'Unavailable task'}</Copy>
-          {task?.status === 'open'
-            ? <Action label="Mark done" accessibilityLabel={`Mark ${task.title} done`} disabled={busy}
-                onPress={() => void run(() => completeTodayTask(db!, day, entry.entryId))} />
-            : <Copy tone="muted">{task?.status === 'done' ? 'Done' : task?.status === 'waiting' ? 'Waiting' : task?.status === 'archived' ? 'Archived' : 'Unavailable'}</Copy>}
-        </View>;
+        const done = task?.status === 'done';
+        return <ListRow key={entry.entryId} title={task?.title ?? 'Unavailable task'}
+          subtitle={done ? 'Done' : task?.status === 'waiting' ? 'Waiting' : task?.status === 'archived' ? 'Archived' : undefined}
+          leading={task?.status === 'open' ? <IconAction icon="circle" label={`Complete ${task.title}`}
+            checked={false} disabled={busy} onPress={() => void run(() => completeTodayTask(db!, day, entry.entryId))} />
+            : done ? <View style={{ width: 48 }}><Glyph name="check" /></View> : undefined} />;
       })}
-      {canDraft && (hasDraftCandidates || review.length > 0) &&
-        <Copy tone="muted">Drafting shares open tasks, busy times and today’s planning decisions with ChatGPT.</Copy>}
-      {review.length > 0 && <Copy tone="heading" accessibilityRole="header">Review suggestions</Copy>}
+      {review.length > 0 && <Copy tone="heading" accessibilityRole="header">Suggestions</Copy>}
       {review.map(entry => {
         const task = state?.tasks.find(item => item.id === entry.taskId);
-        return <View key={entry.entryId} style={{ padding: 12, backgroundColor: colors.tint, borderRadius: 8, gap: 6 }}>
-          <Copy>{entry.proposedTitle ?? task?.title ?? 'Unavailable task'}</Copy>
-          {entry.proposedTitle && <Copy tone="muted">Next action for {task?.title}</Copy>}
-          <Copy tone="muted">{entry.whyNow}</Copy>
-          <View style={layout.flow}>
-            {button(entry.proposedTitle ? 'Keep and save action' : 'Keep', () => void run(() => decideToday(db!, day, entry.entryId, 'keep')), task?.status !== 'open')}
-            {button('Swap', () => void generate(entry.entryId), calendarLoading || session.busy)}
-            {button('Not today', () => void run(() => decideToday(db!, day, entry.entryId, 'not_today')))}
-          </View>
-        </View>;
+        return <ListRow key={entry.entryId} title={entry.proposedTitle ?? task?.title ?? 'Unavailable task'}
+          subtitle={entry.proposedTitle ? `Next action for ${task?.title ?? 'goal'}` : entry.whyNow}
+          onPress={() => setReviewId(entry.entryId)} />;
       })}
       {hasOpenTasks && !hasDraftCandidates && !accepted.length && !review.length &&
         <Copy tone="muted">No more tasks to plan today.</Copy>}
       {!!(error || draftMessage) && <Copy tone={error ? 'error' : 'muted'} accessibilityLiveRegion="polite">{error || draftMessage}</Copy>}
-      {packed && <View style={layout.stack}>
-        <Copy tone="muted">{allowMore ? 'A fuller draft is allowed today. Your calendar still shows all busy time.' : 'Busy time makes today look packed. If you have more room, you can allow a fuller draft.'}</Copy>
+      {packed && <>
+        <Copy tone="muted">{allowMore ? 'Fuller draft enabled. Calendar busy time is unchanged.' : 'Busy time makes today look packed.'}</Copy>
         {button(allowMore ? 'Use detected capacity' : 'Allow more tasks today', () => { setOverrideDay(allowMore ? '' : day); setDraftMessage(''); })}
+      </>}
+      {hasDraftCandidates && !review.length && <View style={layout.stack}>
+        <Action primary label={drafting ? 'Preparing draft…' : 'Draft my plan'} disabled={busy || calendarLoading || session.busy}
+          onPress={() => void generate()} />
+        {canDraft && <Copy tone="muted">Drafting shares open tasks, busy times and planning decisions with ChatGPT.</Copy>}
       </View>}
-      <View style={layout.flow}>
-        {hasDraftCandidates && !review.length && <Action primary label={drafting ? 'Preparing draft…' : 'Draft my plan'} disabled={busy || calendarLoading || session.busy}
-          onPress={() => void generate()} />}
-        <Action label="Add a task" primary={!hasOpenTasks && !accepted.length && !review.length} disabled={!state || busy} onPress={onCapture} />
-      </View>
     </Section>
+    {intentions.length > 0 && <Section title={intentions.length > 1 ? 'Intentions' : 'Intention'}>
+      {intentions.slice(0, 2).map(item => <Copy key={item.id}>{item.text}</Copy>)}
+    </Section>}
     <Section title="Availability">
       {!!calendarStatus && <Copy tone="muted">{calendarStatus}</Copy>}
-      {busyTimes.map(interval => <Copy key={interval.start}>{interval.start === '00:00' && interval.end === '24:00' ? 'All day · Busy' : `${interval.start}–${interval.end} · Busy`}</Copy>)}
-      {state?.commitments.map(commitment => <View key={commitment.id} style={layout.flow}>
-        <Copy>{commitment.start}–{commitment.end} · {commitment.title}</Copy>
-        <Action label="Edit" accessibilityLabel={`Edit ${commitment.title}`} disabled={busy} onPress={() => {
-          setManualError(''); setCommitmentId(commitment.id); setTitle(commitment.title); setStart(commitment.start); setEnd(commitment.end); setManualOpen(true);
-        }} />
-      </View>)}
-      {manualOpen ? <View style={layout.stack}>
+      {busyTimes.map(interval => <ListRow key={interval.start} title={interval.start === '00:00' && interval.end === '24:00' ? 'All day · Busy' : `${interval.start}–${interval.end} · Busy`} />)}
+      {state?.commitments.map(commitment => <ListRow key={commitment.id} title={commitment.title}
+        subtitle={`${commitment.start}–${commitment.end}`} disabled={busy} onPress={() => {
+          setManualError(''); setCommitmentId(commitment.id); setTitle(commitment.title);
+          setStart(commitment.start); setEnd(commitment.end); setManualOpen(true);
+        }} />)}
+      {button('Add a commitment', () => setManualOpen(true))}
+    </Section>
+    {selectedSuggestion && <Detail title="Review suggestion" onClose={() => setReviewId(null)} busy={busy}
+      footer={button(selectedSuggestion.proposedTitle ? 'Keep and save action' : 'Keep',
+        () => void run(() => decideToday(db!, day, selectedSuggestion.entryId, 'keep')), suggestedTask?.status !== 'open')}>
+      <Copy tone="heading">{selectedSuggestion.proposedTitle ?? suggestedTask?.title ?? 'Unavailable task'}</Copy>
+      {selectedSuggestion.proposedTitle && <Copy tone="muted">Next action for {suggestedTask?.title}</Copy>}
+      <Copy tone="muted">{selectedSuggestion.whyNow}</Copy>
+      <View style={layout.flow}>
+        {button('Swap', () => {
+          if (!canDraft) setReviewId(null);
+          void generate(selectedSuggestion.entryId);
+        }, calendarLoading || session.busy)}
+        {button('Not today', () => void run(() => decideToday(db!, day, selectedSuggestion.entryId, 'not_today')))}
+      </View>
+      {canDraft && <Copy tone="muted">Swapping shares open tasks, busy times and planning decisions with ChatGPT.</Copy>}
+      {!!error && <Copy tone="error" accessibilityRole="alert">{error}</Copy>}
+    </Detail>}
+    {manualOpen && <Detail title={commitmentId ? 'Edit commitment' : 'New commitment'} onClose={resetCommitment} busy={busy}
+      footer={<Action primary label="Save commitment" disabled={working || !db} onPress={() => void run(async () => {
+        await saveCommitment(db!, day, title, start.trim(), end.trim(), commitmentId);
+        resetCommitment();
+      }, setManualError)} />}>
+      <View style={layout.stack}>
         <Copy>Commitment title</Copy>
         <TextInput editable={!busy} accessibilityLabel="Commitment title" placeholderTextColor={colors.muted} value={title} onChangeText={setTitle} style={input} />
         <Copy>Start time (HH:MM)</Copy>
@@ -278,14 +294,7 @@ export function Today({ db, page, intentions, onCapture, onSettings, working, on
         <Copy>End time (HH:MM)</Copy>
         <TextInput editable={!busy} accessibilityLabel="End time (HH:MM)" placeholderTextColor={colors.muted} value={end} onChangeText={setEnd} style={input} />
         {!!manualError && <Copy tone="error" accessibilityRole="alert">{manualError}</Copy>}
-        <View style={layout.flow}>
-          {button('Save commitment', () => void run(async () => {
-            await saveCommitment(db!, day, title, start.trim(), end.trim(), commitmentId);
-            resetCommitment();
-          }, setManualError))}
-          {button('Cancel', resetCommitment)}
-        </View>
-      </View> : button('Add a commitment', () => setManualOpen(true))}
-    </Section>
-  </>;
+      </View>
+    </Detail>}
+  </View>;
 }

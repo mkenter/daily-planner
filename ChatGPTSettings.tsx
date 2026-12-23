@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { chatGPTSession, chatGPTSupported } from './chatgpt/android';
-import { Action, Copy, Section } from './ui';
+import { Action, Copy } from './ui';
 
 export function useChatGPT() {
   return useSyncExternalStore(chatGPTSession.subscribe, chatGPTSession.getSnapshot, chatGPTSession.getSnapshot);
@@ -8,7 +8,7 @@ export function useChatGPT() {
 
 export function ChatGPTSettings({ disabled }: { disabled: boolean }) {
   const state = useChatGPT();
-  return <Section title="ChatGPT">
+  return <>
     <Copy tone="muted">{!chatGPTSupported ? 'ChatGPT sign-in is available in the Android development build.'
       : !state.ready ? (state.error ? 'Connection check failed.' : 'Checking connection…')
       : state.connected ? 'Connected' : 'Connect to request a draft for your day.'}</Copy>
@@ -22,5 +22,5 @@ export function ChatGPTSettings({ disabled }: { disabled: boolean }) {
     {state.active && <Action label="Sign out" disabled={disabled || state.busy} onPress={() => void chatGPTSession.signOut()} />}
     {state.error && <Copy tone="error" accessibilityRole="alert">{state.error}</Copy>}
     {!state.ready && state.error && <Action label="Retry connection check" disabled={disabled || state.busy} onPress={() => void chatGPTSession.restore()} />}
-  </Section>;
+  </>;
 }

@@ -1,6 +1,7 @@
 import { useState, type ComponentProps } from 'react';
-import { Pressable, StyleSheet, Text, View, useColorScheme } from 'react-native';
+import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, useColorScheme } from 'react-native';
 
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { palettes, plannerInputStyle } from './theme';
 
 export function useTheme() {
@@ -17,16 +18,16 @@ export const layout = StyleSheet.create({
 export function Copy({ tone, style, ...props }: ComponentProps<typeof Text> & { tone?: 'title' | 'heading' | 'muted' | 'error' }) {
   const { colors } = useTheme();
   return <Text {...props} style={[
-    { fontSize: 16, color: tone === 'muted' ? colors.muted : tone === 'error' ? colors.error : colors.text },
-    tone === 'title' && { fontSize: 30, fontWeight: '700' },
-    tone === 'heading' && { fontSize: 19, fontWeight: '700' },
+    { fontSize: tone === 'muted' ? 14 : 16, color: tone === 'muted' ? colors.muted : tone === 'error' ? colors.error : colors.text },
+    tone === 'title' && { fontSize: 22, fontWeight: '700' },
+    tone === 'heading' && { fontSize: 17, fontWeight: '700' },
     style,
   ]} />;
 }
 
 export function Section({ title, children }: { title: string; children: React.ReactNode }) {
   const { colors } = useTheme();
-  return <View style={[layout.stack, { borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.line, paddingTop: 16 }]}>
+  return <View style={[layout.stack, { borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.divider, paddingTop: 12 }]}>
     <Copy tone="heading" accessibilityRole="header">{title}</Copy>
     {children}
   </View>;
@@ -47,4 +48,94 @@ export function Action({ label, primary, ...props }: Omit<ComponentProps<typeof 
     })}>
     <Text style={{ fontSize: 16, fontWeight: '600', color: primary ? colors.onAccent : colors.accent }}>{label}</Text>
   </Pressable>;
+}
+
+const glyphs = { Today: '', Inbox: '', Settings: '⚙', add: '+', back: '‹', next: '›', check: '✓', circle: '○', calendar: '', account: '◎', intention: '✦' };
+
+export function Glyph({ name, color }: { name: keyof typeof glyphs; color?: string }) {
+  const { colors } = useTheme();
+  const ink = color ?? colors.accent;
+  if (name === 'Today' || name === 'calendar' || name === 'Inbox') {
+    const inbox = name === 'Inbox';
+    return <View importantForAccessibility="no-hide-descendants" style={{ width: 24, height: 28, alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ width: 19, height: 18, borderWidth: 1.8, borderRadius: 3, borderColor: ink }}>
+        <View style={{ marginTop: inbox ? 5 : 4, height: 1.8, backgroundColor: ink,
+          marginHorizontal: inbox ? 4 : 0 }} />
+        {inbox ? <View style={{ marginTop: 3, marginLeft: 4, width: 6, height: 1.8, backgroundColor: ink }} />
+          : <View style={{ position: 'absolute', top: -4, left: 3, right: 3, flexDirection: 'row', justifyContent: 'space-between' }}>
+            <View style={{ width: 2, height: 5, backgroundColor: ink }} />
+            <View style={{ width: 2, height: 5, backgroundColor: ink }} />
+          </View>}
+      </View>
+    </View>;
+  }
+  return <Text accessible={false} importantForAccessibility="no" allowFontScaling={false}
+    style={{ fontSize: 24, lineHeight: 28, color: ink, textAlign: 'center' }}>{glyphs[name]}</Text>;
+}
+
+export function IconAction({ icon, label, onPress, disabled, filled, checked }: {
+  icon: keyof typeof glyphs; label: string; onPress: () => void; disabled?: boolean; filled?: boolean; checked?: boolean;
+}) {
+  const { colors } = useTheme();
+  const [focused, setFocused] = useState(false);
+  return <Pressable accessibilityRole={checked === undefined ? 'button' : 'checkbox'} accessibilityLabel={label}
+    accessibilityState={{ disabled, checked }} disabled={disabled} onPress={onPress}
+    onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} android_ripple={{ color: colors.tint }}
+    style={{ minWidth: filled ? 56 : 48, minHeight: filled ? 56 : 48, justifyContent: 'center',
+      borderRadius: filled ? 16 : 8, borderWidth: 2, borderColor: focused ? colors.line : 'transparent',
+      backgroundColor: filled ? colors.accent : 'transparent', opacity: disabled ? 0.55 : 1 }}>
+    <Glyph name={icon} color={filled ? colors.onAccent : colors.accent} />
+  </Pressable>;
+}
+
+export function AppBar({ title, onBack, busy }: { title: string; onBack?: () => void; busy?: boolean }) {
+  const { colors } = useTheme();
+  return <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 56, gap: 4,
+    paddingLeft: onBack ? 4 : 16, paddingRight: 16, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.divider }}>
+    {onBack && <IconAction icon="back" label="Back" disabled={busy} onPress={onBack} />}
+    <Copy tone="title" accessibilityRole="header" style={{ flex: 1, paddingVertical: 8 }}>{title}</Copy>
+  </View>;
+}
+
+export function Detail({ title, onClose, busy, children, footer, onShow }: {
+  title: string; onClose?: () => void; busy?: boolean; onShow?: () => void; children: React.ReactNode; footer?: React.ReactNode;
+}) {
+  const { colors } = useTheme();
+  return <Modal animationType="slide" statusBarTranslucent navigationBarTranslucent onShow={onShow}
+    onRequestClose={() => { if (!busy) onClose?.(); }}>
+    <SafeAreaProvider>
+      <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
+        <AppBar title={title} onBack={onClose} busy={busy} />
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 16 }}>
+            {children}
+          </ScrollView>
+          {footer && <View style={{ padding: 12, borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.divider }}>{footer}</View>}
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    </SafeAreaProvider>
+  </Modal>;
+}
+
+export function ListRow({ title, subtitle, icon, onPress, disabled, leading }: {
+  title: string; subtitle?: string; icon?: keyof typeof glyphs; onPress?: () => void; disabled?: boolean; leading?: React.ReactNode;
+}) {
+  const { colors } = useTheme();
+  const [focused, setFocused] = useState(false);
+  const content = <>
+    {icon && <Glyph name={icon} />}
+    <View style={{ flex: 1, gap: 2 }}>
+      <Copy>{title}</Copy>
+      {!!subtitle && <Copy tone="muted">{subtitle}</Copy>}
+    </View>
+    {onPress && <Glyph name="next" color={colors.muted} />}
+  </>;
+  const row = { minHeight: 56, flexDirection: 'row' as const, alignItems: 'center' as const, paddingVertical: 8, gap: 12 };
+  return <View style={{ flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.divider }}>
+    {leading}
+    {onPress ? <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)} android_ripple={{ color: colors.tint }} style={[row, { flex: 1, backgroundColor: focused ? colors.tint : 'transparent' }]}>
+      {content}
+    </Pressable> : <View style={[row, { flex: 1 }]}>{content}</View>}
+  </View>;
 }

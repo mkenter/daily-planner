@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { TextInput, View } from 'react-native';
 import type { Task, TaskKind, TaskStatus } from './storage/contracts';
 import { addTask, editTask, listTasks, setTaskStatus, validateTask, type TaskDatabase } from './storage/tasks';
-import { Action, Copy, layout, useTheme } from './ui';
+import { Action, Copy, Detail, IconAction, ListRow, layout, useTheme } from './ui';
 import { backlogMessage, type BacklogLoadState } from './storage/backlogLoadState';
 
 const kinds: { value: TaskKind; label: string }[] = [
@@ -12,11 +12,13 @@ const statuses: { value: TaskStatus; label: string }[] = [
   { value: 'open', label: 'Open' }, { value: 'waiting', label: 'Waiting' }, { value: 'done', label: 'Done' }, { value: 'archived', label: 'Archived' },
 ];
 
-export function TaskBacklog({ db, databaseFailed, onWorkingChange }: {
-  db: TaskDatabase | null; databaseFailed: boolean; onWorkingChange: (working: boolean) => void;
+export function TaskBacklog({ db, databaseFailed, showList, capturing, onCloseCapture, onTasksChanged, onWorkingChange }: {
+  db: TaskDatabase | null; databaseFailed: boolean; showList: boolean; capturing: boolean;
+  onCloseCapture: () => void; onTasksChanged: () => void; onWorkingChange: (working: boolean) => void;
 }) {
   const { colors, input } = useTheme();
   const lock = useRef(false);
+  const titleInput = useRef<TextInput>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [items, setItems] = useState<Task[]>([]);
   const [loadState, setLoadState] = useState<BacklogLoadState>('loading');
@@ -52,7 +54,9 @@ export function TaskBacklog({ db, databaseFailed, onWorkingChange }: {
     try {
       if (editing) await editTask(db, editing, details);
       else await addTask(db, `${Date.now()}-${Math.random().toString(36).slice(2)}`, details);
-      reset();
+      onTasksChanged();
+      closeEditor();
+      if (!showList) return;
       try { await refresh(); } catch { setError('Saved, but the backlog could not be refreshed. Please restart the app.'); }
     } catch (e) { setError(e instanceof Error && /goal|action/i.test(e.message) ? e.message : 'Could not save. Please try again.'); }
     finally { lock.current = false; setBusy(false); onWorkingChange(false); }
@@ -68,9 +72,14 @@ export function TaskBacklog({ db, databaseFailed, onWorkingChange }: {
   }
   const goals = items.filter(item => item.kind === 'goal' && item.id !== editing);
   const message = backlogMessage(databaseFailed ? 'failed' : loadState, items.length);
+  function closeEditor() {
+    reset(); setError('');
+    if (capturing) onCloseCapture();
+  }
+
   const form = <View style={layout.stack}>
     <Copy>Task or goal title</Copy>
-    <TextInput placeholderTextColor={colors.muted} accessibilityLabel="Task or goal title" editable={!busy} style={input}
+    <TextInput placeholderTextColor={colors.muted} accessibilityLabel="Task or goal title" editable={!busy} style={input} ref={titleInput} autoCapitalize="sentences"
       value={title} onChangeText={setTitle} placeholder="What do you want to do?" returnKeyType="done" onSubmitEditing={() => void save()} />
     {detailsOpen && <>
       <Copy tone="muted">Type</Copy>
@@ -88,36 +97,41 @@ export function TaskBacklog({ db, databaseFailed, onWorkingChange }: {
         </View>
       </View>}
     </>}
-    <View style={layout.flow}>
-      <Action primary label={editing ? 'Save changes' : 'Add to Inbox'} disabled={!db || busy || loadState === 'loading' || !title.trim()} onPress={() => void save()} />
-      {editing ? <Action label="Cancel" disabled={busy} onPress={() => { reset(); setError(''); }} />
-        : !detailsOpen && <Action label="Add date or change type" disabled={busy} onPress={() => setDetailsOpen(true)} />}
-    </View>
+    {!editing && !detailsOpen && <Action label="Add date or change type" disabled={busy} onPress={() => setDetailsOpen(true)} />}
     {!!error && <Copy accessibilityRole="alert" tone="error">{error}</Copy>}
   </View>;
 
-  return <View style={{ gap: 16 }}>
-    {!editing && form}
-    {message && <Copy accessibilityRole={message.kind === 'error' ? 'alert' : undefined} tone={message.kind === 'error' ? 'error' : 'muted'}>{message.text}</Copy>}
-    {items.map(item => <View key={item.id} style={{ borderTopWidth: 1, borderColor: colors.line, paddingTop: 12, gap: 6 }}>
-      {editing === item.id ? <>
-        {form}
+  const selected = items.find(item => item.id === editing);
+  return <>
+    {showList && <>
+      {message && <Copy accessibilityRole={message.kind === 'error' ? 'alert' : undefined} tone={message.kind === 'error' ? 'error' : 'muted'}>{message.text}</Copy>}
+      {!editing && !capturing && !!error && <Copy accessibilityRole="alert" tone="error">{error}</Copy>}
+      {items.map(item => <ListRow key={item.id} title={item.title} disabled={busy}
+        subtitle={[kinds.find(k => k.value === item.kind)?.label,
+          item.status !== 'open' ? statuses.find(s => s.value === item.status)?.label : undefined,
+          item.dueDate && `Due ${item.dueDate}`,
+          item.goalId && `Goal · ${items.find(goal => goal.id === item.goalId)?.title ?? 'Unavailable'}`].filter(Boolean).join(' · ')}
+        leading={item.status === 'open' || item.status === 'done' ? <IconAction icon={item.status === 'done' ? 'check' : 'circle'}
+          label={item.status === 'done' ? `Reopen ${item.title}` : `Complete ${item.title}`} checked={item.status === 'done'}
+          disabled={busy} onPress={() => void changeStatus(item.id, item.status === 'done' ? 'open' : 'done')} /> : undefined}
+        onPress={() => {
+          setEditing(item.id); setTitle(item.title); setKind(item.kind); setDueDate(item.dueDate ?? '');
+          setGoalId(item.goalId); setDetailsOpen(true); setError('');
+        }} />)}
+    </>}
+    {(capturing || selected) && <Detail title={selected ? 'Edit item' : 'New task'} onClose={closeEditor} busy={busy}
+      onShow={capturing ? () => titleInput.current?.focus() : undefined}
+      footer={<Action primary label={selected ? 'Save changes' : 'Add to Inbox'}
+        disabled={!db || busy || loadState === 'loading' || !title.trim()} onPress={() => void save()} />}>
+      {form}
+      {selected && <>
         <Copy tone="muted">Status</Copy>
         <View style={layout.flow}>
           {statuses.map(status => <Action key={status.value} label={status.label} accessibilityRole="radio"
-            accessibilityState={{ checked: status.value === item.status }}
-            accessibilityLabel={`Mark ${item.title} ${status.label.toLowerCase()}`}
-            disabled={busy} onPress={() => { if (status.value !== item.status) void changeStatus(item.id, status.value); }} />)}
-        </View>
-      </> : <>
-        <Copy>{item.title}</Copy>
-        <Copy tone="muted">{kinds.find(k => k.value === item.kind)?.label} · {statuses.find(s => s.value === item.status)?.label}{item.dueDate ? ` · Due ${item.dueDate}` : ''}{item.goalId ? ` · Goal: ${items.find(g => g.id === item.goalId)?.title ?? 'Unavailable'}` : ''}</Copy>
-        <View style={layout.flow}>
-          <Action label="Edit" accessibilityLabel={`Edit ${item.title}`} disabled={busy || !!editing} onPress={() => {
-            setEditing(item.id); setTitle(item.title); setKind(item.kind); setDueDate(item.dueDate ?? ''); setGoalId(item.goalId); setDetailsOpen(true); setError('');
-          }} />
+            accessibilityState={{ checked: status.value === selected.status }} disabled={busy}
+            onPress={() => { if (status.value !== selected.status) void changeStatus(selected.id, status.value); }} />)}
         </View>
       </>}
-    </View>)}
-  </View>;
+    </Detail>}
+  </>;
 }
