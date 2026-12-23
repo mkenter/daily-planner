@@ -2,6 +2,35 @@ import type { PlanDecision, Task } from '../storage/contracts';
 import { listTasks, type TaskDatabase } from '../storage/tasks';
 import { draftToday, type Commitment, type DraftItem, type DraftProvider } from './draft';
 
+// Reopening from the background is an app open; transient inactive states are not.
+export function shouldRefreshCalendarOnOpen(previous: string | null, next: string, internalFlow: boolean): boolean {
+  return previous === 'background' && next === 'active' && !internalFlow;
+}
+
+// A picker result can arrive before its corresponding active event.
+export function createPickerLifecycle() {
+  let pending = false;
+  let background = false;
+  let settled = false;
+  return {
+    start() { pending = true; background = false; settled = false; },
+    finish(currentState: string | null) {
+      settled = true;
+      if (!background && currentState !== 'background') pending = false;
+    },
+    transition(state: string): boolean {
+      if (!pending) return false;
+      if (state === 'background') background = true;
+      if (state === 'active' && background) {
+        if (settled) pending = false;
+        else background = false;
+        return true;
+      }
+      return pending;
+    },
+  };
+}
+
 export const todayLoadError = 'Could not load Today.';
 export async function automaticRefresh(refresh: () => Promise<void>, setError: (update: (current: string) => string) => void): Promise<void> {
   try {
@@ -35,14 +64,15 @@ async function transaction(db: TodayDatabase, work: () => Promise<void>) {
 async function insertEntry(db: TodayDatabase, day: string, item: DraftItem) {
   await db.runAsync('INSERT INTO today_entries (local_date, entry_id, task_id, why_now, optional, accepted, proposed_title) VALUES (?, ?, ?, ?, ?, 0, ?)', day, id(), item.taskId, item.whyNow, item.optional ? 1 : 0, item.proposedTitle ?? null);
 }
-export async function generateToday(db: TodayDatabase, day: string, provider: DraftProvider, signal: AbortSignal, swapId?: string): Promise<boolean> {
+export async function generateToday(db: TodayDatabase, day: string, provider: DraftProvider, signal: AbortSignal, swapId?: string, calendarBusy: Commitment[] = []): Promise<boolean> {
   const state = await loadToday(db, day);
   const target = swapId && state.entries.find(e => e.entryId === swapId && !e.accepted);
   if (swapId && !target) throw new Error('This suggestion is no longer available.');
   const protectedEntries = swapId ? state.entries : state.entries.filter(e => e.accepted);
   const excluded = new Set(protectedEntries.map(e => e.taskId));
   const inputTasks = state.tasks.filter(t => !excluded.has(t.id));
-  const intervals = state.commitments.map(c => {
+  const commitments = [...state.commitments, ...calendarBusy];
+  const intervals = commitments.map(c => {
     const [sh, sm] = c.start.split(':').map(Number); const [eh, em] = c.end.split(':').map(Number);
     return [sh * 60 + sm, eh * 60 + em] as const;
   }).sort((a, b) => a[0] - b[0]);
@@ -51,7 +81,7 @@ export async function generateToday(db: TodayDatabase, day: string, provider: Dr
     minutes += Math.max(0, end - Math.max(start, coveredUntil));
     coveredUntil = Math.max(coveredUntil, end);
   }
-  const result = await draftToday({ today: day, tasks: inputTasks, commitments: state.commitments, decisions: state.decisions, packed: minutes >= 360 }, provider, signal);
+  const result = await draftToday({ today: day, tasks: inputTasks, commitments, decisions: state.decisions, packed: minutes >= 360 }, provider, signal);
   if (result.status !== 'ready' || signal.aborted) return false;
   const remaining = Math.max(0, 5 - protectedEntries.length + (target ? 1 : 0));
   const existingOptional = protectedEntries.some(e => e.optional && e.entryId !== swapId);

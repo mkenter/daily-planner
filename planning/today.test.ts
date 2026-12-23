@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { migrate } from '../storage/migrations';
 import { addTask } from '../storage/tasks';
-import { addCommitment, decideToday, generateToday, loadToday, type TodayDatabase } from './today';
+import { addCommitment, decideToday, generateToday, loadToday, shouldRefreshCalendarOnOpen, createPickerLifecycle, type TodayDatabase } from './today';
 
 const day = '2030-01-01';
 const signal = new AbortController().signal;
@@ -136,4 +136,38 @@ test('automatic refresh clears only a recovered load error', async () => {
   error = 'A valid draft was unavailable.';
   await automaticRefresh(async () => {}, setError);
   assert.equal(error, 'A valid draft was unavailable.');
+});
+test('calendar busy time affects capacity and is sent only as anonymous intervals on draft', async () => {
+  const { db, sql } = setup();
+  try {
+    await seed(db); await addCommitment(db, day, 'Manual', '09:00', '10:00');
+    let input: any;
+    const result = await generateToday(db, day, async request => { input = JSON.parse(request.input); return JSON.stringify({ items: [] }); }, signal, undefined,
+      [{ title: 'Busy', start: '09:30', end: '15:30' }]);
+    assert.equal(result, true); assert.equal(input.packed, true);
+    assert.deepEqual(input.busyIntervals, [{ start: '09:00', end: '10:00' }, { start: '09:30', end: '15:30' }]);
+    assert.equal(input.commitments, undefined);
+    assert.deepEqual((await loadToday(db, day)).commitments.map(c => ({ ...c })), [{ title: 'Manual', start: '09:00', end: '10:00' }]);
+  } finally { sql.close(); }
+});
+
+test('calendar refreshes when the user reopens the app, not on transient or internal transitions', () => {
+  assert.equal(shouldRefreshCalendarOnOpen('background', 'active', false), true);
+  assert.equal(shouldRefreshCalendarOnOpen('background', 'active', true), false);
+  assert.equal(shouldRefreshCalendarOnOpen('inactive', 'active', false), false);
+  assert.equal(shouldRefreshCalendarOnOpen('active', 'background', false), false);
+});
+
+test('picker lifecycle consumes its return regardless of result and active event order', () => {
+  for (const resultFirst of [true, false]) {
+    const picker = createPickerLifecycle(); picker.start();
+    assert.equal(picker.transition('background'), true);
+    if (resultFirst) picker.finish('background');
+    assert.equal(picker.transition('active'), true);
+    if (!resultFirst) picker.finish('active');
+    assert.equal(picker.transition('background'), false);
+    assert.equal(picker.transition('active'), false);
+  }
+  const failed = createPickerLifecycle(); failed.start(); failed.finish('active');
+  assert.equal(failed.transition('background'), false);
 });

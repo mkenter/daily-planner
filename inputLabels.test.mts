@@ -6,7 +6,7 @@ import ts from 'typescript';
 
 // Inspect JSX structure so the labels must remain visible independently of input values.
 for (const [file, fields] of Object.entries({
-  'Today.tsx': ['Commitment title', 'Start time (HH:MM)', 'End time (HH:MM)'],
+  'Today.tsx': ['Private calendar HTTPS link', 'Commitment title', 'Start time (HH:MM)', 'End time (HH:MM)'],
   'TaskBacklog.tsx': ['Task or goal title', 'Due date (optional, YYYY-MM-DD)'],
   'App.tsx': ['Intention'],
 })) {
