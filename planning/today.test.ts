@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { migrate } from '../storage/migrations';
 import { addTask, listTasks } from '../storage/tasks';
-import { parseBusy } from '../calendar/calendar';
+import { refreshSources } from '../calendar/calendar';
 import { completeTodayTask, saveCommitment, decideToday, generateToday, loadToday, shouldRefreshCalendarOnOpen, createPickerLifecycle, type TodayDatabase } from './today';
 
 const day = '2030-01-01';
@@ -200,10 +200,18 @@ test('an all-day busy block survives a limited-view feed and the user can overri
     await seed(db);
     const allDay = 'BEGIN:VEVENT\nUID:day\nDTSTART;VALUE=DATE:20300101\nDTEND;VALUE=DATE:20300102\nEND:VEVENT\n';
     const timed = 'BEGIN:VEVENT\nUID:timed\nDTSTART:20300101T100000\nDTEND:20300101T110000\nEND:VEVENT\n';
-    const parse = (events: string) => parseBusy(`BEGIN:VCALENDAR\nVERSION:2.0\n${events}END:VCALENDAR\n`, day);
-    assert.deepEqual(parse(allDay), [{ title: 'Busy', start: '00:00', end: '24:00' }]);
-    assert.deepEqual(parse(timed), [{ title: 'Busy', start: '10:00', end: '11:00' }]);
-    const busyTimes = parse(allDay + timed);
+    const source = { id: 'limited', url: 'https://example.test/calendar' };
+    const refresh = (events: string) => refreshSources([source], day, async () =>
+      new Response(`BEGIN:VCALENDAR\nVERSION:2.0\n${events}END:VCALENDAR\n`));
+    assert.deepEqual((await refresh(allDay)).view.intervals, [{ title: 'Busy', start: '00:00', end: '24:00' }]);
+    assert.deepEqual((await refresh(timed)).view.intervals, [{ title: 'Busy', start: '10:00', end: '11:00' }]);
+    const mixed = await refresh(allDay + timed);
+    assert.equal(mixed.view.status, 'fresh');
+    assert.deepEqual(mixed.sources[0].snapshot?.intervals, mixed.view.intervals);
+    const stale = await refreshSources(mixed.sources, day, async () => new Response(null, { status: 503 }));
+    assert.equal(stale.view.status, 'stale');
+    assert.deepEqual(stale.view.intervals, mixed.view.intervals);
+    const busyTimes = stale.view.intervals;
     const provider = (override: boolean) => async ({ input }: { input: string }) => {
       const context = JSON.parse(input);
       assert.equal(context.packed, !override);
@@ -231,6 +239,28 @@ test('editing a manual commitment updates its original row for today', async () 
     await saveCommitment(db, day, 'Appointment', '09:00', '10:00');
     const [original] = (await loadToday(db, day)).commitments;
     await saveCommitment(db, day, 'Appointment', '10:00', '11:00', original.id);
+    await assert.rejects(saveCommitment(db, '2030-01-02', 'Stale edit', '10:00', '11:00', original.id), /no longer available/);
     assert.deepEqual((await loadToday(db, day)).commitments.map(row => ({ ...row })), [{ ...original, start: '10:00', end: '11:00' }]);
+  } finally { sql.close(); }
+});
+
+
+test('a full accepted plan avoids another provider request even with an open task', async () => {
+  const { db, sql } = setup();
+  try {
+    await migrate(db);
+    const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
+    for (const id of ids) await addTask(db, id, { title: id, kind: 'task', dueDate: null, goalId: null });
+    await generateToday(db, day, response(...ids.slice(0, 5).map(item)), signal);
+    const { entries } = await loadToday(db, day);
+    for (const entry of entries) await decideToday(db, day, entry.entryId, 'keep');
+    let requests = 0;
+    const generated = await generateToday(db, day, async () => {
+      requests++;
+      return JSON.stringify({ items: [item('f')] });
+    }, signal);
+    assert.equal(generated, false);
+    assert.equal(requests, 0);
+    assert.equal((await loadToday(db, day)).entries.length, 5);
   } finally { sql.close(); }
 });

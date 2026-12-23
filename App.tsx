@@ -19,14 +19,12 @@ export default function App() {
   const { colors, dark, input } = useTheme();
   const scroll = useRef<ScrollView>(null);
   const [page, setPage] = useState<Page>('Today');
-  const [needsDraft, setNeedsDraft] = useState(false);
   const [working, setWorking] = useState(false);
   const [showIntentionForm, setShowIntentionForm] = useState(false);
 
   useEffect(() => { void chatGPTSession.restore(); }, []);
 
-  function navigate(next: Page, draft = false) {
-    setNeedsDraft(draft);
+  function navigate(next: Page) {
     setPage(next);
     scroll.current?.scrollTo({ y: 0, animated: false });
   }
@@ -92,9 +90,9 @@ export default function App() {
           contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 14, paddingBottom: 36, gap: 20, width: '100%', maxWidth: 600, alignSelf: 'center' }}>
           <Copy tone="title" accessibilityRole="header">{page}</Copy>
           {databaseFailed && <Copy accessibilityRole="alert" tone="error">{error}</Copy>}
-          {page === 'Settings' && <ChatGPTSettings needsDraft={needsDraft} disabled={working} />}
+          {page === 'Settings' && <ChatGPTSettings disabled={working} />}
           <Today db={db} page={page} intentions={intentions}
-            onCapture={() => navigate('Inbox')} onSettings={(draft = false) => navigate('Settings', draft)} onWorkingChange={setWorking} />
+            onCapture={() => navigate('Inbox')} onSettings={() => navigate('Settings')} working={working} onWorkingChange={setWorking} />
           {page === 'Inbox' && <TaskBacklog db={db} databaseFailed={databaseFailed} onWorkingChange={setWorking} />}
           {page === 'Settings' &&
             <Section title="Daily intentions">
@@ -103,14 +101,14 @@ export default function App() {
                 <Copy>{item.text}</Copy>
                 <View style={layout.flow}>
                   <Action label="Edit" accessibilityLabel={`Edit ${item.text}`} disabled={busy} onPress={() => { setEditing(item.id); setText(item.text); setShowIntentionForm(true); }} />
-                  <Action label="Deactivate" accessibilityLabel={`Deactivate ${item.text}`} disabled={busy} onPress={() => void deactivate(item.id)} />
+                  <Action label="Deactivate" accessibilityLabel={`Deactivate ${item.text}`} disabled={working} onPress={() => void deactivate(item.id)} />
                 </View>
               </View>)}
               {showIntentionForm ? <View style={layout.stack}>
                 <Copy>Intention</Copy>
                 <TextInput placeholderTextColor={colors.muted} editable={!busy} accessibilityLabel="Intention" style={input} value={text} onChangeText={setText} placeholder="Write an intention" />
                 <View style={layout.flow}>
-                  <Action primary label={editing ? 'Save changes' : 'Add intention'} disabled={!db || busy || !text.trim()} onPress={() => void save()} />
+                  <Action primary label={editing ? 'Save changes' : 'Add intention'} disabled={!db || working || !text.trim()} onPress={() => void save()} />
                   <Action label="Cancel" disabled={busy} onPress={() => { setEditing(null); setText(''); setShowIntentionForm(false); }} />
                 </View>
               </View> : <Action label="Add intention" disabled={!db || busy} onPress={() => setShowIntentionForm(true)} />}

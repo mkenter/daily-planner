@@ -1,12 +1,12 @@
 import { useState, type ComponentProps } from 'react';
 import { Pressable, StyleSheet, Text, View, useColorScheme } from 'react-native';
 
-import { palettes } from './theme';
+import { palettes, plannerInputStyle } from './theme';
 
 export function useTheme() {
   const dark = useColorScheme() === 'dark';
   const colors = palettes[dark ? 'dark' : 'light'];
-  return { colors, dark, input: { minHeight: 48, paddingHorizontal: 12, paddingVertical: 10, backgroundColor: colors.surface, color: colors.text, borderColor: colors.line, borderWidth: 1, borderRadius: 8, fontSize: 16 } };
+  return { colors, dark, input: plannerInputStyle(colors) };
 }
 
 export const layout = StyleSheet.create({
@@ -36,7 +36,8 @@ export function Action({ label, primary, ...props }: Omit<ComponentProps<typeof 
   const { colors } = useTheme();
   const [focused, setFocused] = useState(false);
   const selected = props.accessibilityState?.selected || props.accessibilityState?.checked;
-  return <Pressable accessibilityRole="button" {...props} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+  return <Pressable accessibilityRole="button" {...props} onFocus={event => { setFocused(true); props.onFocus?.(event); }}
+    onBlur={event => { setFocused(false); props.onBlur?.(event); }}
     accessibilityState={{ ...props.accessibilityState, disabled: props.disabled ?? undefined }}
     style={({ pressed }) => ({
       minHeight: 48, minWidth: 48, justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8,

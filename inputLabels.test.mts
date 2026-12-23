@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
-import { palettes } from './theme.ts';
+import { palettes, plannerInputStyle } from './theme.ts';
 
 // Inspect JSX structure so the labels must remain visible independently of input values.
 for (const [file, fields] of Object.entries({
@@ -47,8 +47,9 @@ test('themed input values and placeholders meet normal text contrast in both app
     return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
   }
   for (const [appearance, theme] of Object.entries(palettes)) {
+    const input = plannerInputStyle(theme);
     for (const [text, surface] of [
-      [theme.text, theme.surface], [theme.muted, theme.surface],
+      [input.color, input.backgroundColor], [theme.muted, input.backgroundColor],
       [theme.text, theme.background], [theme.muted, theme.background],
       [theme.accent, theme.tint], [theme.onAccent, theme.accent],
     ]) {

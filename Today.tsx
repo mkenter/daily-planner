@@ -8,18 +8,19 @@ import { readSources, saveSources, refreshSources, validateUrl, parseBusy, merge
 import { chatGPTSession } from './chatgpt/android';
 import type { Requester } from './chatgpt/oauth';
 import { createPlannerProvider } from './planning/provider';
-import { saveCommitment, automaticRefresh, completeTodayTask, decideToday, generateToday, isPackedDay, loadToday, localDate, shouldRefreshCalendarOnOpen, createPickerLifecycle, type TodayDatabase, type TodayState } from './planning/today';
+import { saveCommitment, automaticRefresh, completeTodayTask, decideToday, generateToday, isPackedDay, loadToday, localDate, maxTodayEntries, shouldRefreshCalendarOnOpen, createPickerLifecycle, type TodayDatabase, type TodayState } from './planning/today';
 
 import { useChatGPT } from './ChatGPTSettings';
 import type { Intention } from './storage/contracts';
 import { Action, Copy, Section, layout, useTheme } from './ui';
 
-export function Today({ db, page, intentions, onCapture, onSettings, onWorkingChange }: {
+export function Today({ db, page, intentions, onCapture, onSettings, working, onWorkingChange }: {
   db: TodayDatabase | null;
   page: 'Today' | 'Inbox' | 'Settings';
   intentions: Intention[];
   onCapture: () => void;
-  onSettings: (draft?: boolean) => void;
+  onSettings: () => void;
+  working: boolean;
   onWorkingChange: (working: boolean) => void;
 }) {
   const { colors, input } = useTheme();
@@ -48,11 +49,18 @@ export function Today({ db, page, intentions, onCapture, onSettings, onWorkingCh
   const [error, setError] = useState('');
   const [settingsError, setSettingsError] = useState('');
   const [title, setTitle] = useState(''); const [start, setStart] = useState(''); const [end, setEnd] = useState('');
+  const refreshVersion = useRef(0);
   const refresh = useCallback(async () => {
     if (!db) return;
+    const version = ++refreshVersion.current;
     const currentDay = localDate();
-    const state = await loadToday(db, currentDay);
-    if (localDate() === currentDay) setLoaded({ day: currentDay, state });
+    const current = () => version === refreshVersion.current && localDate() === currentDay;
+    await automaticRefresh(async () => {
+      const state = await loadToday(db, currentDay);
+      if (current()) setLoaded({ day: currentDay, state });
+    }, updateError => {
+      if (current()) setError(updateError);
+    });
   }, [db]);
   const withCalendarLock = useCallback(async (work: () => Promise<void>) => {
     const next = calendarQueue.current.then(work, work);
@@ -78,31 +86,39 @@ export function Today({ db, page, intentions, onCapture, onSettings, onWorkingCh
     let timer: ReturnType<typeof setTimeout>;
     let refreshedDay = '';
     let previousState: string | null = AppState.currentState;
-    const update = () => {
+    const update = (reloadPlan = true) => {
       refreshedDay = localDate();
       setDate(new Date());
-      if (db) { void automaticRefresh(refresh, setError); void refreshCalendar().catch(() => { setCalendar(current => ({ ...current, status: 'stale' })); setCalendarError('Could not load calendar settings.'); }); }
+      if (db) {
+        if (reloadPlan) void refresh();
+        void refreshCalendar().catch(() => {
+          setCalendar(current => ({ ...current, status: 'stale' }));
+          setCalendarError('Could not load calendar settings.');
+        });
+      }
       clearTimeout(timer);
       const next = new Date(); next.setHours(24, 0, 0, 0);
-      timer = setTimeout(update, Math.max(1, next.getTime() - Date.now()));
+      timer = setTimeout(() => update(), Math.max(1, next.getTime() - Date.now()));
     };
-    update();
+    update(false);
     const subscription = AppState.addEventListener('change', state => {
       const reopened = shouldRefreshCalendarOnOpen(previousState, state, pickerLifecycle.current.transition(state));
       previousState = state;
       if (state === 'active') {
         if (refreshedDay !== localDate() || reopened) update();
-        else void automaticRefresh(refresh, setError);
+        else void refresh();
       }
     });
     return () => { clearTimeout(timer); subscription.remove(); };
   }, [db, refresh, refreshCalendar]);
   useEffect(() => {
-    if (db && page === 'Today') void automaticRefresh(refresh, setError);
-  }, [db, page, refresh]);
+    if (page === 'Today') void refresh();
+  }, [page, refresh]);
+  useEffect(() => { setDraftMessage(''); }, [day, page]);
 
   async function run(work: () => Promise<void>, report = setError) {
-    if (!db || lock.current) return;
+    if (!db || working || lock.current) return;
+    ++refreshVersion.current;
     lock.current = true; setBusy(true); onWorkingChange(true); report('');
     try { await work(); await refresh(); } catch (e) { report(e instanceof Error ? e.message : 'Could not update Today.'); }
     finally { lock.current = false; setBusy(false); onWorkingChange(false); }
@@ -116,8 +132,8 @@ export function Today({ db, page, intentions, onCapture, onSettings, onWorkingCh
   const canDraft = session.ready && session.connected && session.planAccess;
 
   async function generate(swapId?: string) {
-    if (!db || calendarLoading || lock.current || session.busy) return;
-    if (!canDraft) { onSettings(true); return; }
+    if (!db || working || calendarLoading || lock.current || session.busy) return;
+    if (!canDraft) { onSettings(); return; }
     setDrafting(true);
     setDraftMessage('');
     try {
@@ -133,7 +149,7 @@ export function Today({ db, page, intentions, onCapture, onSettings, onWorkingCh
   }
 
   const button = (label: string, action: () => void, disabled = false) =>
-    <Action label={label} disabled={busy || !db || disabled} onPress={action} />;
+    <Action label={label} disabled={working || !db || disabled} onPress={action} />;
   const calendarStatus = calendarLoading ? 'Updating availability…'
     : calendar.status === 'stale' ? 'Calendar unavailable. Showing any saved busy times for today.'
     : calendar.status === 'disconnected' && fileSnapshot?.day !== day ? 'No calendar connected.'
@@ -145,7 +161,7 @@ export function Today({ db, page, intentions, onCapture, onSettings, onWorkingCh
     <Copy tone="muted">Use a private limited-view Proton Calendar link to import availability automatically. If link sharing is unavailable on your Proton plan, import a read-only ICS file for today.</Copy>
     <Copy tone="muted">Anyone with the link can view availability. Keep it private.</Copy>
     <Copy>Private calendar HTTPS link</Copy>
-    <TextInput placeholderTextColor={colors.muted} editable={!busy} secureTextEntry autoComplete="off" autoCapitalize="none" autoCorrect={false} accessibilityLabel="Private calendar HTTPS link" placeholder="https://" value={feedUrl} onChangeText={setFeedUrl} style={input} />
+    <TextInput placeholderTextColor={colors.muted} editable={!working} secureTextEntry autoComplete="off" autoCapitalize="none" autoCorrect={false} accessibilityLabel="Private calendar HTTPS link" placeholder="https://" value={feedUrl} onChangeText={setFeedUrl} style={input} />
     {button('Import read-only ICS file', () => void run(async () => {
       pickerLifecycle.current.start();
       let selection: Awaited<ReturnType<typeof DocumentPicker.getDocumentAsync>>;
@@ -190,7 +206,7 @@ export function Today({ db, page, intentions, onCapture, onSettings, onWorkingCh
   const accepted = state?.entries.filter(entry => entry.accepted) ?? [];
   const review = state?.entries.filter(entry => !entry.accepted) ?? [];
   const hasOpenTasks = state?.tasks.some(task => task.status === 'open');
-  const hasDraftCandidates = state?.tasks.some(task => task.status === 'open'
+  const hasDraftCandidates = accepted.length < maxTodayEntries && state?.tasks.some(task => task.status === 'open'
     && !accepted.some(entry => entry.taskId === task.id)
     && !state.decisions.some(decision => decision.taskId === task.id && decision.decision === 'not_today'));
 
@@ -218,6 +234,8 @@ export function Today({ db, page, intentions, onCapture, onSettings, onWorkingCh
             : <Copy tone="muted">{task?.status === 'done' ? 'Done' : task?.status === 'waiting' ? 'Waiting' : task?.status === 'archived' ? 'Archived' : 'Unavailable'}</Copy>}
         </View>;
       })}
+      {canDraft && (hasDraftCandidates || review.length > 0) &&
+        <Copy tone="muted">Drafting shares open tasks, busy times and today’s planning decisions with ChatGPT.</Copy>}
       {review.length > 0 && <Copy tone="heading" accessibilityRole="header">Review suggestions</Copy>}
       {review.map(entry => {
         const task = state?.tasks.find(item => item.id === entry.taskId);
@@ -237,7 +255,7 @@ export function Today({ db, page, intentions, onCapture, onSettings, onWorkingCh
       {!!(error || draftMessage) && <Copy tone={error ? 'error' : 'muted'} accessibilityLiveRegion="polite">{error || draftMessage}</Copy>}
       {packed && <View style={layout.stack}>
         <Copy tone="muted">{allowMore ? 'A fuller draft is allowed today. Your calendar still shows all busy time.' : 'Busy time makes today look packed. If you have more room, you can allow a fuller draft.'}</Copy>
-        {button(allowMore ? 'Use detected capacity' : 'Allow more tasks today', () => setOverrideDay(allowMore ? '' : day))}
+        {button(allowMore ? 'Use detected capacity' : 'Allow more tasks today', () => { setOverrideDay(allowMore ? '' : day); setDraftMessage(''); })}
       </View>}
       <View style={layout.flow}>
         {hasDraftCandidates && !review.length && <Action primary label={drafting ? 'Preparing draft…' : 'Draft my plan'} disabled={busy || calendarLoading || session.busy}

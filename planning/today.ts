@@ -42,6 +42,7 @@ export async function automaticRefresh(refresh: () => Promise<void>, setError: (
 }
 
 export interface TodayDatabase extends TaskDatabase { execAsync(sql: string): Promise<void> }
+export const maxTodayEntries = 5;
 export type Entry = DraftItem & { entryId: string; accepted: boolean };
 export type TodayState = { tasks: Task[]; commitments: (Commitment & { id: string })[]; decisions: PlanDecision[]; entries: Entry[] };
 export function localDate(date = new Date()): string {
@@ -81,6 +82,8 @@ export async function generateToday(db: TodayDatabase, day: string, provider: Dr
   const target = swapId && state.entries.find(e => e.entryId === swapId && !e.accepted);
   if (swapId && !target) throw new Error('This suggestion is no longer available.');
   const protectedEntries = swapId ? state.entries : state.entries.filter(e => e.accepted);
+  const remaining = maxTodayEntries - protectedEntries.length + (target ? 1 : 0);
+  if (remaining <= 0) return false;
   const excluded = new Set(protectedEntries.map(e => e.taskId));
   const inputTasks = state.tasks.filter(t => !excluded.has(t.id));
   const commitments = [...state.commitments, ...calendarBusy];
@@ -90,7 +93,6 @@ export async function generateToday(db: TodayDatabase, day: string, provider: Dr
     packed: detectedPacked && !allowMore, capacityOverride: detectedPacked && allowMore,
   }, provider, signal);
   if (result.status !== 'ready' || signal.aborted) return false;
-  const remaining = Math.max(0, 5 - protectedEntries.length + (target ? 1 : 0));
   const existingOptional = protectedEntries.some(e => e.optional && e.entryId !== swapId);
   const items = result.items.filter(item => !item.optional || !existingOptional).slice(0, swapId ? Math.min(1, remaining) : remaining);
   if (swapId && !items.length) return false;
@@ -124,7 +126,11 @@ export async function decideToday(db: TodayDatabase, day: string, entryId: strin
 export async function saveCommitment(db: TodayDatabase, day: string, title: string, start: string, end: string, commitmentId?: string) {
   if (!title.trim() || !/^([01]\d|2[0-3]):[0-5]\d$/.test(start) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(end) || start >= end) throw new Error('Enter a title and valid start and end times (HH:MM).');
   if (commitmentId) {
-    await db.runAsync('UPDATE commitments SET title = ?, start_time = ?, end_time = ? WHERE id = ? AND local_date = ?', title.trim(), start, end, commitmentId, day);
+    const updated = await db.getAllAsync<{ id: string }>(
+      'UPDATE commitments SET title = ?, start_time = ?, end_time = ? WHERE id = ? AND local_date = ? RETURNING id',
+      title.trim(), start, end, commitmentId, day,
+    );
+    if (!updated.length) throw new Error('This commitment is no longer available.');
     return;
   }
   await db.runAsync('INSERT INTO commitments (id, local_date, title, start_time, end_time) VALUES (?, ?, ?, ?, ?)', id(), day, title.trim(), start, end);
