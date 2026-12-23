@@ -1,0 +1,38 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+
+test('staged and historical secrets and forced credential paths are blocked', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'secret-scan-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.cpSync(path.join(__dirname), path.join(dir, 'scripts'), { recursive: true });
+  const run = (cmd, args) => spawnSync(cmd, args, { cwd: dir, encoding: 'utf8' });
+  const git = (...args) => { const r = run('git', args); assert.equal(r.status, 0, r.stderr); };
+  const scan = (mode) => run('sh', ['scripts/secret-scan.sh', mode]);
+  git('init', '-q');
+  git('config', 'user.email', 'fixture@example.invalid');
+  git('config', 'user.name', 'Fixture');
+  git('config', 'commit.gpgsign', 'false');
+  fs.writeFileSync(path.join(dir, 'clean.txt'), 'ordinary content\n');
+  git('add', 'clean.txt');
+  assert.equal(scan('staged').status, 0);
+  git('commit', '-qm', 'clean');
+  const secret = 'ghp_' + 'aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xY3zA5';
+  fs.writeFileSync(path.join(dir, 'leak.txt'), `token = "${secret}"\n`);
+  git('add', 'leak.txt');
+  const blocked = scan('staged');
+  assert.notEqual(blocked.status, 0);
+  assert.ok(!(blocked.stdout + blocked.stderr).includes(secret));
+  git('commit', '-qm', 'synthetic secret');
+  fs.writeFileSync(path.join(dir, 'leak.txt'), 'removed\n');
+  git('add', 'leak.txt');
+  git('commit', '-qm', 'remove synthetic secret');
+  assert.equal(scan('staged').status, 0);
+  assert.notEqual(scan('history').status, 0);
+  fs.writeFileSync(path.join(dir, '.env.local'), 'empty\n');
+  git('add', '-f', '.env.local');
+  assert.notEqual(scan('staged').status, 0);
+});
