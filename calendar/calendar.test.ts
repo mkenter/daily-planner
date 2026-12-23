@@ -63,3 +63,8 @@ test('exceptions are restricted to their own UID', () => {
   const input = calendar(event('UID:a\r\nDTSTART:20261223T090000\r\nDTEND:20261223T100000\r\nRRULE:FREQ=DAILY;COUNT=2\r\n') + event('UID:b\r\nDTSTART:20261223T090000\r\nDTEND:20261223T100000\r\nRRULE:FREQ=DAILY;COUNT=2\r\n') + event('UID:b\r\nRECURRENCE-ID:20261223T090000\r\nDTSTART:20261223T110000\r\nDTEND:20261223T120000\r\n'));
   assert.deepEqual(parseBusy(input, '2026-12-23'), [busy('09:00','10:00'), busy('11:00','12:00')]);
 });
+
+test('prior-day zero-duration event does not invalidate today’s busy event', () => {
+  const input = calendar(event('UID:point\r\nDTSTART:20261222T090000\r\n') + event('UID:busy\r\nDTSTART:20261223T100000\r\nDTEND:20261223T110000\r\n'));
+  assert.deepEqual(parseBusy(input, '2026-12-23'), [busy('10:00', '11:00')]);
+});

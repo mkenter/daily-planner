@@ -63,7 +63,8 @@ export function parseBusy(data: string, day: string): Commitment[] {
   const intervals: Commitment[] = [];
   const addInterval = (from: ICAL.Time, to: ICAL.Time) => {
       const a = from.toJSDate(); const b = to.toJSDate();
-      if (!Number.isFinite(a.getTime()) || !Number.isFinite(b.getTime()) || b <= a) throw new Error('Invalid event time');
+      if (!Number.isFinite(a.getTime()) || !Number.isFinite(b.getTime()) || b < a) throw new Error('Invalid event time');
+      if (b.getTime() === a.getTime()) return;
       if (a < end && b > start) {
         const left = new Date(Math.max(a.getTime(), start.getTime()));
         const right = new Date(Math.min(b.getTime(), end.getTime()));

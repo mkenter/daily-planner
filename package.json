@@ -9,7 +9,7 @@
   "scripts": {
     "android": "expo run:android",
     "typecheck": "tsc --noEmit",
-    "test": "node --test fixtures.test.mts storage/*.test.mts && node --import tsx --test chatgpt/*.test.ts && node --import tsx --test planning/*.test.ts calendar/*.test.ts"
+    "test": "node --import tsx --test inputLabels.test.mts && node --test fixtures.test.mts storage/*.test.mts && node --import tsx --test chatgpt/*.test.ts && node --import tsx --test planning/*.test.ts calendar/*.test.ts"
   },
   "dependencies": {
     "expo": "~54.0.36",
