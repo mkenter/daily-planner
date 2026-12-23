@@ -2,6 +2,16 @@ import type { PlanDecision, Task } from '../storage/contracts';
 import { listTasks, type TaskDatabase } from '../storage/tasks';
 import { draftToday, type Commitment, type DraftItem, type DraftProvider } from './draft';
 
+export const todayLoadError = 'Could not load Today.';
+export async function automaticRefresh(refresh: () => Promise<void>, setError: (update: (current: string) => string) => void): Promise<void> {
+  try {
+    await refresh();
+    setError(current => current === todayLoadError ? '' : current);
+  } catch {
+    setError(() => todayLoadError);
+  }
+}
+
 export interface TodayDatabase extends TaskDatabase { execAsync(sql: string): Promise<void> }
 export type Entry = DraftItem & { entryId: string; accepted: boolean };
 export type TodayState = { tasks: Task[]; commitments: Commitment[]; decisions: PlanDecision[]; entries: Entry[] };

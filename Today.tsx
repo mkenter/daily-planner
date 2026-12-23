@@ -4,7 +4,7 @@ import { fetch as expoFetch } from 'expo/fetch';
 import { chatGPTSession } from './chatgpt/android';
 import type { Requester } from './chatgpt/oauth';
 import { createPlannerProvider } from './planning/provider';
-import { addCommitment, decideToday, generateToday, loadToday, localDate, type TodayDatabase, type TodayState } from './planning/today';
+import { addCommitment, automaticRefresh, decideToday, generateToday, loadToday, localDate, type TodayDatabase, type TodayState } from './planning/today';
 
 export function Today({ db }: { db: TodayDatabase | null }) {
   const [state, setState] = useState<TodayState | null>(null);
@@ -16,7 +16,7 @@ export function Today({ db }: { db: TodayDatabase | null }) {
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
     const update = () => {
-      void refresh().catch(() => setError('Could not load Today.'));
+      if (db) void automaticRefresh(refresh, setError);
       clearTimeout(timer);
       const next = new Date(); next.setHours(24, 0, 0, 0);
       timer = setTimeout(update, Math.max(1, next.getTime() - Date.now()));
@@ -24,7 +24,7 @@ export function Today({ db }: { db: TodayDatabase | null }) {
     update();
     const subscription = AppState.addEventListener('change', state => { if (state === 'active') update(); });
     return () => { clearTimeout(timer); subscription.remove(); };
-  }, [refresh]);
+  }, [db, refresh]);
   async function run(work: () => Promise<void>) {
     if (!db || lock.current) return;
     lock.current = true; setBusy(true); setError('');

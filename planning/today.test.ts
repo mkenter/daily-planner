@@ -124,3 +124,16 @@ test('overlapping commitments count occupied time once and decision context is b
     assert.throws(() => sql.exec("INSERT INTO today_entries VALUES ('2030-01-01','bad','a','reason',2,0,NULL)"), /Invalid today boolean/);
   } finally { sql.close(); }
 });
+
+test('automatic refresh clears only a recovered load error', async () => {
+  const { automaticRefresh, todayLoadError } = await import('./today');
+  let error = '';
+  const setError = (update: (current: string) => string) => { error = update(error); };
+  await automaticRefresh(async () => { throw new Error('offline'); }, setError);
+  assert.equal(error, todayLoadError);
+  await automaticRefresh(async () => {}, setError);
+  assert.equal(error, '');
+  error = 'A valid draft was unavailable.';
+  await automaticRefresh(async () => {}, setError);
+  assert.equal(error, 'A valid draft was unavailable.');
+});
