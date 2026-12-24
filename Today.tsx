@@ -243,6 +243,7 @@ export function Today({ db, page, intentions, taskRevision, calendarOpen, onClos
         const done = task?.status === 'done';
         return <ListRow key={entry.entryId} title={task?.title ?? 'Unavailable task'}
           subtitle={done ? 'Done · tap the check to reopen' : task?.status === 'waiting' ? 'Waiting' : entry.whyNow}
+          disabled={working}
           onPress={task ? () => onTaskEdit(task) : undefined}
           icon={task?.kind === 'goal' ? 'goal' : undefined}
           leading={task && task.kind !== 'goal' && <IconAction icon={done ? 'check' : 'circle'}
