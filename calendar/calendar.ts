@@ -130,3 +130,9 @@ export async function refreshSources(sources: CalendarSource[], day: string, fet
   const intervals = mergeBusy(snapshots.flatMap(snapshot => snapshot.intervals));
   return { sources: updated, view: { status: !sources.length ? 'disconnected' : failed ? 'stale' : intervals.length ? 'fresh' : 'empty', intervals, updated: snapshots.length ? Math.max(...snapshots.map(s => s.updated)) : undefined } };
 }
+
+export async function refreshSavedSources(store: SecretStorage, day: string, fetcher: FeedFetch) {
+  const result = await refreshSources(await readSources(store), day, fetcher);
+  await saveSources(store, result.sources);
+  return result;
+}

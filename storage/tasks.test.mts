@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { migrate } from './migrations.ts';
-import { addTask, editTask, listTasks, setTaskStatus, validateTask } from './tasks.ts';
+import { addTask, editTask, listTasks, setTaskStatus, undoTaskArchive, validateTask } from './tasks.ts';
 
 test('capture, edit, link and all status changes persist across reopening', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'tasks-'));
@@ -26,6 +26,11 @@ test('capture, edit, link and all status changes persist across reopening', asyn
       await setTaskStatus(adapter(), 'action', status);
       assert.equal((await listTasks(adapter())).find(item => item.id === 'action')?.status, status);
     }
+    await setTaskStatus(adapter(), 'action', 'archived');
+    assert.equal(await undoTaskArchive(adapter(), 'action', 'waiting'), true);
+    assert.equal(await undoTaskArchive(adapter(), 'action', 'done'), false);
+    assert.equal((await listTasks(adapter())).find(item => item.id === 'action')?.status, 'waiting');
+    await setTaskStatus(adapter(), 'action', 'open');
     await setTaskStatus(adapter(), 'goal', 'archived');
     db.close(); db = new DatabaseSync(join(dir, 'test.sqlite'));
     await migrate(adapter());

@@ -2,13 +2,13 @@ import { z } from 'zod';
 import type { PlanDecision, Task } from '../storage/contracts';
 
 export type Commitment = { title: string; start: string; end: string };
-export type PlanningInput = { today: string; tasks: Task[]; commitments: Commitment[]; decisions: PlanDecision[]; packed: boolean };
+export type PlanningInput = { today: string; tasks: Task[]; commitments: Commitment[]; decisions: PlanDecision[]; packed: boolean; capacityOverride?: boolean };
 export type DraftItem = { taskId: string; whyNow: string; optional: boolean; proposedTitle?: string };
 export type DraftResult = { status: 'ready'; items: DraftItem[]; commitments: Commitment[] } | { status: 'unavailable'; items: []; commitments: Commitment[] };
 export type DraftProvider = (request: { instructions: string; input: string }, signal: AbortSignal) => Promise<string>;
 
 const schema = z.object({ items: z.array(z.object({ taskId: z.string().min(1), reason: z.enum(['deadline', 'progress', 'long_term']), optional: z.boolean(), proposedTitle: z.string().trim().min(1).max(200).nullable().optional() }).strict()).max(5) }).strict();
-export const instructions = `Draft the smallest realistic Today list, based on real commitments, busy intervals, deadlines, dependencies and prior decisions. Five is a ceiling, never a quota: two or fewer can be enough. Keep important near-term work visible before its actual deadline without piling on all overdue work. Never invent a due date or start-by date. Treat Not today as a temporary rotation, not a penalty. On a packed day include only essential work and no optional extras. Only on a genuinely spacious day include at most one optional undated longer-term step. Choose a supported reason: deadline only for a task with a deadline, progress for a non-optional task, or long_term for an optional undated step. Return JSON with items containing taskId, reason, optional and proposedTitle. proposedTitle is null unless proposing a new next action for a goal, in which case taskId identifies that goal. These are drafts, never edits.`;
+export const instructions = `Draft the smallest realistic Today list, based on real commitments, busy intervals, deadlines, dependencies and prior decisions. Five is a ceiling, never a quota: two or fewer can be enough. Keep important near-term work visible before its actual deadline without piling on all overdue work. Never invent a due date or start-by date. Treat Not today as a temporary rotation, not a penalty. On a packed day include only essential work and no optional extras. When capacityOverride is true, the user has confirmed more room than the calendar suggests. Use their capacity choice while retaining the busy intervals as context. Only on a genuinely spacious day include at most one optional undated longer-term step. Choose a supported reason: deadline only for a task with a deadline, progress for a non-optional task, or long_term for an optional undated step. Return JSON with items containing taskId, reason, optional and proposedTitle. proposedTitle is null unless proposing a new next action for a goal, in which case taskId identifies that goal. These are drafts, never edits.`;
 
 // The provider is injected deliberately: the synthetic account proof does not establish
 // authorization to send planner data or incur separate API billing.
@@ -20,7 +20,7 @@ export async function draftToday(input: PlanningInput, provider: DraftProvider, 
   try {
     if (signal.aborted) return fallback();
     const busyIntervals = commitments.map(({ start, end }) => ({ start, end }));
-    const raw = await provider({ instructions, input: JSON.stringify({ today: input.today, tasks: eligible, busyIntervals, decisions: input.decisions, packed: input.packed }) }, signal);
+    const raw = await provider({ instructions, input: JSON.stringify({ today: input.today, tasks: eligible, busyIntervals, decisions: input.decisions, packed: input.packed, ...(input.capacityOverride ? { capacityOverride: true } : {}) }) }, signal);
     if (signal.aborted) return fallback();
     const result = schema.parse(JSON.parse(raw));
     const seen = new Set<string>();

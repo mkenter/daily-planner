@@ -116,6 +116,8 @@ test('sign-out revokes an access token and retries failed secure cleanup', async
   assert.match(session.getSnapshot().error, /Retry sign-out/);
   await session.signOut();
   assert.equal(JSON.parse(stored).accounts[0].credentials, undefined);
+  assert.equal(session.getSnapshot().active, 'issued');
+  assert.equal(session.getSnapshot().connected, false);
 });
 
 test('model selection uses only the requested GPT-6 Luna model', async () => {
