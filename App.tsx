@@ -244,13 +244,12 @@ export default function App() {
             {destinations.map(tab => <Pressable key={tab} accessibilityRole="tab"
               accessibilityState={{ selected: destination === tab, disabled: working }} disabled={working}
               onPress={() => { if (tab !== page) navigate(tab); }} onFocus={() => setFocusedTab(tab)} onBlur={() => setFocusedTab(null)} android_ripple={{ color: colors.tint }}
-              style={{ flex: 1, minHeight: 80, alignItems: 'center', justifyContent: 'center', padding: 4,
+              style={{ flex: 1, minWidth: 0, minHeight: 80, alignItems: 'center', justifyContent: 'center', padding: 4, gap: 4,
+                borderRadius: 16, overflow: 'hidden', backgroundColor: destination === tab ? colors.tint : 'transparent',
                 borderWidth: 1, borderColor: focusedTab === tab ? colors.line : 'transparent' }}>
-              <View style={{ width: 64, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center',
-                backgroundColor: destination === tab ? colors.tint : 'transparent' }}>
-                <Glyph name={tab} color={destination === tab ? colors.tintInk : colors.muted} />
-              </View>
-              <Copy style={{ textAlign: 'center', fontSize: 14, fontWeight: destination === tab ? '700' : '500' }}>{tab}</Copy>
+              <Glyph name={tab} color={destination === tab ? colors.tintInk : colors.muted} />
+              <Copy style={{ textAlign: 'center', fontSize: 14, color: destination === tab ? colors.tintInk : colors.text,
+                fontWeight: destination === tab ? '700' : '500' }}>{tab}</Copy>
             </Pressable>)}
           </View>
         </View>
