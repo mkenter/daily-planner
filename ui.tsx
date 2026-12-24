@@ -1,6 +1,7 @@
-import { useState, type ComponentProps } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, useColorScheme } from 'react-native';
+import { useEffect, useRef, useState, type ComponentProps } from 'react';
+import { Animated, Easing, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, useColorScheme } from 'react-native';
 
+import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { palettes, plannerInputStyle } from './theme';
 
@@ -50,23 +51,16 @@ export function Action({ label, primary, ...props }: Omit<ComponentProps<typeof 
   </Pressable>;
 }
 
-const glyphs = { Today: '', Inbox: '', Settings: '⚙', add: '+', back: '‹', next: '›', check: '✓', circle: '○', calendar: '', account: '◎', intention: '✦', more: '⋮', goal: '◎', edit: '✎', close: '×' };
+const materialIcons = { Today: 'event', Inbox: 'inbox', Settings: 'settings', calendar: 'event', edit: 'edit' } as const;
+const glyphs = { add: '+', back: '‹', next: '›', check: '✓', circle: '○', account: '◎', intention: '✦', more: '⋮', goal: '◎', close: '×' };
+type IconName = keyof typeof materialIcons | keyof typeof glyphs;
 
-export function Glyph({ name, color }: { name: keyof typeof glyphs; color?: string }) {
+export function Glyph({ name, color }: { name: IconName; color?: string }) {
   const { colors } = useTheme();
   const ink = color ?? colors.accent;
-  if (name === 'Today' || name === 'calendar' || name === 'Inbox') {
-    const inbox = name === 'Inbox';
-    return <View importantForAccessibility="no-hide-descendants" style={{ width: 24, height: 28, alignItems: 'center', justifyContent: 'center' }}>
-      <View style={{ width: 19, height: 18, borderWidth: 1.8, borderRadius: 3, borderColor: ink }}>
-        <View style={{ marginTop: inbox ? 5 : 4, height: 1.8, backgroundColor: ink,
-          marginHorizontal: inbox ? 4 : 0 }} />
-        {inbox ? <View style={{ marginTop: 3, marginLeft: 4, width: 6, height: 1.8, backgroundColor: ink }} />
-          : <View style={{ position: 'absolute', top: -4, left: 3, right: 3, flexDirection: 'row', justifyContent: 'space-between' }}>
-            <View style={{ width: 2, height: 5, backgroundColor: ink }} />
-            <View style={{ width: 2, height: 5, backgroundColor: ink }} />
-          </View>}
-      </View>
+  if (name === 'Today' || name === 'Inbox' || name === 'Settings' || name === 'calendar' || name === 'edit') {
+    return <View importantForAccessibility="no-hide-descendants" style={styles.iconFrame}>
+      <MaterialIcons name={materialIcons[name]} size={24} color={ink} allowFontScaling={false} style={styles.materialIcon} />
     </View>;
   }
   return <Text accessible={false} importantForAccessibility="no" allowFontScaling={false}
@@ -74,7 +68,7 @@ export function Glyph({ name, color }: { name: keyof typeof glyphs; color?: stri
 }
 
 export function IconAction({ icon, label, onPress, disabled, filled, checked }: {
-  icon: keyof typeof glyphs; label: string; onPress: () => void; disabled?: boolean; filled?: boolean; checked?: boolean;
+  icon: IconName; label: string; onPress: () => void; disabled?: boolean; filled?: boolean; checked?: boolean;
 }) {
   const { colors } = useTheme();
   const [focused, setFocused] = useState(false);
@@ -117,7 +111,7 @@ export function Detail({ title, onClose, busy, children, footer, onShow }: {
 }
 
 export function ListRow({ title, subtitle, icon, onPress, disabled, leading, trailing }: {
-  title: string; subtitle?: string; icon?: keyof typeof glyphs; onPress?: () => void; disabled?: boolean; leading?: React.ReactNode; trailing?: React.ReactNode;
+  title: string; subtitle?: string; icon?: IconName; onPress?: () => void; disabled?: boolean; leading?: React.ReactNode; trailing?: React.ReactNode;
 }) {
   const { colors } = useTheme();
   const [focused, setFocused] = useState(false);
@@ -140,31 +134,80 @@ export function ListRow({ title, subtitle, icon, onPress, disabled, leading, tra
   </View>;
 }
 
-export function EditorSheet({ title, onClose, busy, onShow, action, children }: {
-  title: string; onClose: () => void; busy: boolean; onShow?: () => void;
-  action: React.ReactNode; children: React.ReactNode;
+const styles = StyleSheet.create({
+  iconFrame: { width: 24, height: 24, alignItems: 'center', justifyContent: 'center' },
+  materialIcon: { width: 24, lineHeight: 24, includeFontPadding: false, textAlign: 'center' },
+});
+
+export function BottomTray({ busy, dismissLabel, onClose, onShow, interceptDismiss, children }: {
+  busy: boolean; dismissLabel: string; onClose: () => void; onShow?: () => void;
+  interceptDismiss?: () => boolean; children: (dismiss: () => void) => React.ReactNode;
 }) {
   const { colors } = useTheme();
-  return <Modal transparent animationType="slide" statusBarTranslucent navigationBarTranslucent onShow={onShow}
-    onRequestClose={() => { if (!busy) onClose(); }}>
+  const [closing, setClosing] = useState(false);
+  const closingRef = useRef(false);
+  const height = useRef(0);
+  const offset = useRef(new Animated.Value(0)).current;
+  const [laidOut, setLaidOut] = useState(false);
+
+  useEffect(() => () => offset.stopAnimation(), [offset]);
+
+  function dismiss() {
+    if (busy || closingRef.current || interceptDismiss?.()) return;
+    if (!height.current) { onClose(); return; }
+    closingRef.current = true;
+    setClosing(true);
+    Animated.timing(offset, {
+      toValue: height.current, duration: 180, easing: Easing.in(Easing.cubic), useNativeDriver: true,
+    }).start(({ finished }) => { if (finished) onClose(); });
+  }
+
+  // The dialog and backdrop are stationary. Only the measured tray is translated.
+  return <Modal transparent animationType="none" statusBarTranslucent navigationBarTranslucent onShow={onShow} onRequestClose={dismiss}>
     <SafeAreaProvider>
-      <SafeAreaView style={{ flex: 1, backgroundColor: '#0007' }}>
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, justifyContent: 'flex-end' }}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Dismiss editor" disabled={busy} onPress={onClose} style={{ flex: 1 }} />
-          <View accessibilityViewIsModal style={{ maxHeight: '100%', flexShrink: 1, backgroundColor: colors.surface,
-            borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 8 }}>
+      <Pressable accessibilityRole="button" accessibilityLabel={dismissLabel} disabled={busy || closing}
+        accessibilityState={{ disabled: busy || closing }} onPress={dismiss}
+        style={[StyleSheet.absoluteFill, { backgroundColor: '#0007' }]} />
+      <SafeAreaView pointerEvents="box-none" style={{ flex: 1 }}>
+        <KeyboardAvoidingView pointerEvents="box-none" behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={{ flex: 1, justifyContent: 'flex-end', overflow: 'hidden' }}>
+          <Animated.View accessibilityViewIsModal pointerEvents={closing ? 'none' : 'auto'}
+            onLayout={({ nativeEvent }) => {
+              const nextHeight = nativeEvent.layout.height;
+              if (!height.current && nextHeight > 0) {
+                offset.setValue(nextHeight);
+                setLaidOut(true);
+                Animated.timing(offset, {
+                  toValue: 0, duration: 220, easing: Easing.out(Easing.cubic), useNativeDriver: true,
+                }).start();
+              }
+              height.current = nextHeight;
+            }}
+            style={{ maxHeight: '100%', flexShrink: 1, backgroundColor: colors.surface, opacity: laidOut ? 1 : 0,
+              borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 8, transform: [{ translateY: offset }] }}>
             <View accessible={false} style={{ width: 32, height: 4, borderRadius: 2, backgroundColor: colors.line, alignSelf: 'center' }} />
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, paddingTop: 4 }}>
-              <IconAction icon="close" label="Close editor" disabled={busy} onPress={onClose} />
-              <Copy tone="heading" accessibilityRole="header" style={{ flex: 1 }}>{title}</Copy>
-              {action}
-            </View>
-            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 20, gap: 12 }}>
-              {children}
-            </ScrollView>
-          </View>
+            {children(dismiss)}
+          </Animated.View>
         </KeyboardAvoidingView>
       </SafeAreaView>
     </SafeAreaProvider>
   </Modal>;
+}
+
+export function EditorSheet({ title, onClose, busy, onShow, action, children }: {
+  title: string; onClose: () => void; busy: boolean; onShow?: () => void;
+  action: React.ReactNode; children: React.ReactNode;
+}) {
+  return <BottomTray dismissLabel="Dismiss editor" busy={busy} onClose={onClose} onShow={onShow}>
+    {dismiss => <>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, paddingTop: 4 }}>
+        <IconAction icon="close" label="Close editor" disabled={busy} onPress={dismiss} />
+        <Copy tone="heading" accessibilityRole="header" style={{ flex: 1 }}>{title}</Copy>
+        {action}
+      </View>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 20, gap: 12 }}>
+        {children}
+      </ScrollView>
+    </>}
+  </BottomTray>;
 }

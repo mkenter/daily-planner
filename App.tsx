@@ -246,7 +246,7 @@ export default function App() {
               onPress={() => { if (tab !== page) navigate(tab); }} onFocus={() => setFocusedTab(tab)} onBlur={() => setFocusedTab(null)} android_ripple={{ color: colors.tint }}
               style={{ flex: 1, minHeight: 80, alignItems: 'center', justifyContent: 'center', padding: 4,
                 borderWidth: 1, borderColor: focusedTab === tab ? colors.line : 'transparent' }}>
-              <View style={{ minWidth: 64, minHeight: 32, borderRadius: 16, justifyContent: 'center',
+              <View style={{ width: 64, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center',
                 backgroundColor: destination === tab ? colors.tint : 'transparent' }}>
                 <Glyph name={tab} color={destination === tab ? colors.tintInk : colors.muted} />
               </View>
