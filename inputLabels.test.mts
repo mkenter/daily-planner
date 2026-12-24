@@ -51,8 +51,9 @@ test('themed input values and placeholders meet normal text contrast in both app
     const input = plannerInputStyle(theme);
     for (const [text, surface] of [
       [input.color, input.backgroundColor], [theme.muted, input.backgroundColor],
+      [theme.accent, theme.background], [theme.accent, theme.surface],
       [theme.text, theme.background], [theme.muted, theme.background],
-      [theme.accent, theme.tint], [theme.onAccent, theme.accent],
+      [theme.tintInk, theme.tint], [theme.onAccent, theme.accent],
     ]) {
       const foreground = luminance(text);
       const background = luminance(surface);
@@ -62,10 +63,10 @@ test('themed input values and placeholders meet normal text contrast in both app
   }
 });
 
-test('dividers have at least 3:1 contrast against their adjacent neutral surfaces', () => {
-  for (const { divider, background, surface, tint } of Object.values(palettes)) {
+test('functional outlines and timeline markers have at least 3:1 contrast against adjacent surfaces', () => {
+  for (const { line, background, surface, tint } of Object.values(palettes)) {
     for (const adjacent of [background, surface, tint]) {
-      const colors = [luminance(divider), luminance(adjacent)];
+      const colors = [luminance(line), luminance(adjacent)];
       assert.ok((Math.max(...colors) + 0.05) / (Math.min(...colors) + 0.05) >= 3);
     }
   }

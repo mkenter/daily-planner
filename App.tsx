@@ -6,11 +6,11 @@ import { readSources } from './calendar/calendar';
 import { Today } from './Today';
 import { deletePlannerTask, type TodayDatabase } from './planning/today';
 import { TaskActions } from './TaskActions';
-import { setTaskStatus } from './storage/tasks';
+import { setTaskStatus, undoTaskArchive } from './storage/tasks';
 import { TaskBacklog } from './TaskBacklog';
 import { ChatGPTSettings, useChatGPT } from './ChatGPTSettings';
 import { chatGPTSession } from './chatgpt/android';
-import { Action, AppBar, Copy, Detail, Glyph, IconAction, ListRow, layout, useTheme } from './ui';
+import { Action, AppBar, Copy, Detail, EditorSheet, Glyph, IconAction, ListRow, layout, useTheme } from './ui';
 import { openPlannerDatabase } from './storage/database';
 import { activeIntentions, addIntention, deactivateIntention, editIntention, type IntentionDatabase } from './storage/intentions';
 import type { Intention, Task, TaskStatus } from './storage/contracts';
@@ -28,6 +28,7 @@ export default function App() {
   const [page, setPage] = useState<PlannerScreen>('Today');
   const showArchived = page === 'Archived';
   const destination = showArchived ? 'Inbox' : page;
+  const [focusedTab, setFocusedTab] = useState<string | null>(null);
   const [settingsPage, setSettingsPage] = useState<SettingsPage | null>(null);
   const [capturing, setCapturing] = useState(false);
   const [taskRevision, setTaskRevision] = useState(0);
@@ -39,6 +40,8 @@ export default function App() {
   const [intentionsOpen, setIntentionsOpen] = useState(false);
   const [taskMenu, setTaskMenu] = useState<Task | null>(null);
   const [taskError, setTaskError] = useState('');
+  const [archiveUndo, setArchiveUndo] = useState<{ id: string; status: Exclude<TaskStatus, 'archived'> } | null>(null);
+  const [undoError, setUndoError] = useState('');
   const [taskEditor, setTaskEditor] = useState<Task | null>(null);
   const taskMutation = useRef(false);
 
@@ -130,6 +133,13 @@ export default function App() {
     try {
       if (status) await setTaskStatus(db, taskMenu.id, status);
       else await deletePlannerTask(db, taskMenu.id);
+      if (status === 'archived' && taskMenu.status !== 'archived') {
+        setArchiveUndo({ id: taskMenu.id, status: taskMenu.status });
+        setUndoError('');
+      } else if (archiveUndo?.id === taskMenu.id) {
+        setArchiveUndo(null);
+        setUndoError('');
+      }
       setTaskMenu(null);
       setTaskRevision(revision => revision + 1);
     } catch {
@@ -140,6 +150,31 @@ export default function App() {
     }
   }
 
+  async function undoArchive() {
+    if (!db || !archiveUndo || working || taskMutation.current) return;
+    taskMutation.current = true;
+    setWorking(true);
+    setUndoError('');
+    try {
+      if (!await undoTaskArchive(db, archiveUndo.id, archiveUndo.status)) setUndoError('This item is no longer archived.');
+      setArchiveUndo(null);
+      setTaskRevision(revision => revision + 1);
+    } catch {
+      setUndoError('Could not undo the archive. Try again.');
+    } finally {
+      taskMutation.current = false;
+      setWorking(false);
+    }
+  }
+
+  function openIntentionEditor(item: Intention) {
+    resetIntentionForm();
+    setEditing(item.id);
+    setText(item.text);
+    setShowIntentionForm(true);
+    setIntentionsOpen(true);
+  }
+
   async function save() {
     const value = text.trim();
     if (!db || !value || busy || working) return;
@@ -147,11 +182,15 @@ export default function App() {
     try {
       const result = await saveAndRefresh(
         () => editing ? editIntention(db, editing, value) : addIntention(db, `${Date.now()}-${Math.random().toString(36).slice(2)}`, value),
-        resetIntentionForm,
+        () => { setText(''); setEditing(null); },
         async () => { setIntentions(await activeIntentions(db)); },
       );
+      if (result === 'saved') { setShowIntentionForm(false); setIntentionsOpen(false); }
       if (result === 'save-failed') setError('Could not save the intention. Please try again.');
-      if (result === 'refresh-failed') setError('Intention saved, but the list could not be refreshed. Please restart the app.');
+      if (result === 'refresh-failed') {
+        setShowIntentionForm(false);
+        setError('Intention saved, but the list could not be refreshed. Please restart the app.');
+      }
     } finally { setBusy(false); setWorking(false); }
   }
 
@@ -161,7 +200,7 @@ export default function App() {
     try {
       await deactivateIntention(db, id);
       setIntentions(await activeIntentions(db));
-      if (editing === id) resetIntentionForm();
+      if (editing === id) { resetIntentionForm(); setIntentionsOpen(false); }
     } catch { setError('Could not deactivate the intention. Please try again.'); }
     finally { setBusy(false); setWorking(false); }
   }
@@ -173,10 +212,10 @@ export default function App() {
         <AppBar title={page} onBack={showArchived ? () => navigate('Inbox') : undefined} busy={working} />
         <View style={{ flex: 1 }}>
           <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" style={{ flex: 1 }}
-            contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 92 }}>
+            contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 92 }}>
             {databaseFailed && <Copy accessibilityRole="alert" tone="error">{error}</Copy>}
             <Today db={db} page={destination} intentions={intentions} taskRevision={taskRevision} calendarOpen={settingsPage === 'Calendar'}
-              onTaskMenu={openTaskMenu} onIntentions={openIntentions}
+              onTaskMenu={openTaskMenu} onTaskEdit={setTaskEditor} onIntentions={openIntentions} onEditIntention={openIntentionEditor}
               onCloseCalendar={() => setSettingsPage(null)}
               onSettings={() => { navigate('Settings'); setSettingsPage('ChatGPT'); }}
               working={working} onWorkingChange={setWorking} />
@@ -190,19 +229,28 @@ export default function App() {
               <ListRow title="ChatGPT" subtitle={session.connected ? 'Connected' : 'Connect for AI drafts'} icon="account" onPress={() => setSettingsPage('ChatGPT')} />
             </>}
           </ScrollView>
-          {destination !== 'Settings' && !showArchived && db && <View style={{ position: 'absolute', bottom: 12, right: 16 }}>
+          {destination !== 'Settings' && !showArchived && db && <View style={{ position: 'absolute', bottom: 12, right: 20 }}>
             <IconAction filled icon="add" label="Add a task" disabled={working || welcome} onPress={() => setCapturing(true)} />
           </View>}
         </View>
+        {destination !== 'Settings' && (archiveUndo || undoError) &&
+          <View style={{ backgroundColor: colors.surface, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Copy style={{ flex: 1 }} tone={undoError ? 'error' : undefined} accessibilityLiveRegion="polite">{undoError || 'Item archived'}</Copy>
+            {archiveUndo && <Action label="Undo" accessibilityLabel="Undo archive" disabled={working} onPress={() => void undoArchive()} />}
+            <IconAction icon="close" label="Dismiss archive message" disabled={working} onPress={() => { setArchiveUndo(null); setUndoError(''); }} />
+          </View>}
         <View style={{ borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.divider, backgroundColor: colors.surface }}>
           <View style={{ flexDirection: 'row' }}>
             {destinations.map(tab => <Pressable key={tab} accessibilityRole="tab"
               accessibilityState={{ selected: destination === tab, disabled: working }} disabled={working}
-              onPress={() => { if (tab !== page) navigate(tab); }} android_ripple={{ color: colors.tint }}
-              style={{ flex: 1, minHeight: 60, alignItems: 'center', justifyContent: 'center', padding: 4,
-                borderTopWidth: 2, borderColor: destination === tab ? colors.accent : 'transparent' }}>
-              <Glyph name={tab} color={destination === tab ? colors.accent : colors.muted} />
-              <Copy style={{ textAlign: 'center', fontSize: 13, fontWeight: destination === tab ? '700' : '500' }}>{tab}</Copy>
+              onPress={() => { if (tab !== page) navigate(tab); }} onFocus={() => setFocusedTab(tab)} onBlur={() => setFocusedTab(null)} android_ripple={{ color: colors.tint }}
+              style={{ flex: 1, minHeight: 80, alignItems: 'center', justifyContent: 'center', padding: 4,
+                borderWidth: 1, borderColor: focusedTab === tab ? colors.line : 'transparent' }}>
+              <View style={{ minWidth: 64, minHeight: 32, borderRadius: 16, justifyContent: 'center',
+                backgroundColor: destination === tab ? colors.tint : 'transparent' }}>
+                <Glyph name={tab} color={destination === tab ? colors.tintInk : colors.muted} />
+              </View>
+              <Copy style={{ textAlign: 'center', fontSize: 14, fontWeight: destination === tab ? '700' : '500' }}>{tab}</Copy>
             </Pressable>)}
           </View>
         </View>
@@ -212,24 +260,24 @@ export default function App() {
         {taskMenu && <TaskActions key={taskMenu.id} task={taskMenu} busy={working} error={taskError}
           onClose={() => setTaskMenu(null)} onEdit={() => { setTaskEditor(taskMenu); setTaskMenu(null); }}
           onClearError={() => setTaskError('')} onStatus={status => void updateTaskFromMenu(status)} onDelete={() => void updateTaskFromMenu()} />}
-        {intentionsOpen && <Detail title="Daily intentions" onClose={() => { resetIntentionForm(); setIntentionsOpen(false); }} busy={working}
-          onShow={showIntentionForm ? () => intentionInput.current?.focus() : undefined}>
-          {intentions.length === 0 && <Copy tone="muted">Choose something to keep in mind today.</Copy>}
-          {intentions.map(item => <View key={item.id}>
-            <ListRow title={item.text} disabled={working} onPress={() => { setEditing(item.id); setText(item.text); setShowIntentionForm(true); }} />
-            {editing === item.id && <Action label="Deactivate" disabled={working} onPress={() => void deactivate(item.id)} />}
-          </View>)}
-          {showIntentionForm ? <View style={layout.stack}>
+        {intentionsOpen && !showIntentionForm && <Detail title="Daily intentions"
+          onClose={() => { resetIntentionForm(); setIntentionsOpen(false); }} busy={working}>
+          {intentions.map(item => <ListRow key={item.id} title={item.text} disabled={working} onPress={() => openIntentionEditor(item)} />)}
+          <Action label="Add intention" disabled={!db || working} onPress={() => openIntentions(true)} />
+          {!!error && <Copy tone="error" accessibilityRole="alert">{error}</Copy>}
+        </Detail>}
+        {intentionsOpen && showIntentionForm && <EditorSheet title={editing ? 'Edit intention' : 'Add intention'}
+          onClose={() => { resetIntentionForm(); setIntentionsOpen(false); }} busy={working}
+          onShow={() => intentionInput.current?.focus()}
+          action={<Action primary label="Save" disabled={!db || working || !text.trim()} onPress={() => void save()} />}>
+          <View style={layout.stack}>
             <Copy>Intention</Copy>
             <TextInput placeholderTextColor={colors.muted} editable={!busy} accessibilityLabel="Intention" style={input} ref={intentionInput}
-              value={text} onChangeText={setText} placeholder="Write an intention" />
-            <View style={layout.flow}>
-              <Action primary label={editing ? 'Save changes' : 'Add intention'} disabled={!db || working || !text.trim()} onPress={() => void save()} />
-              <Action label="Cancel" disabled={busy} onPress={resetIntentionForm} />
-            </View>
-          </View> : <Action label="Add intention" disabled={!db || busy} onPress={() => setShowIntentionForm(true)} />}
-          {!databaseFailed && !!error && <Copy tone="error" accessibilityRole="alert">{error}</Copy>}
-        </Detail>}
+              value={text} onChangeText={setText} placeholder="Something to keep in mind" multiline numberOfLines={3} />
+            {editing && <Action label="Deactivate" disabled={working} onPress={() => void deactivate(editing)} />}
+            {!!error && <Copy tone="error" accessibilityRole="alert">{error}</Copy>}
+          </View>
+        </EditorSheet>}
         {welcome && <Detail title="Daily Planner" onClose={dismissWelcome}
           footer={<Action primary label="Get started" onPress={dismissWelcome} />}>
           <Copy tone="heading">Make a plan for today</Copy>

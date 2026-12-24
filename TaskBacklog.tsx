@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { TextInput, View } from 'react-native';
 import type { Task, TaskKind, TaskStatus } from './storage/contracts';
 import { addTask, editTask, listTasks, setTaskStatus, validateTask, type TaskDatabase } from './storage/tasks';
-import { Action, Copy, Detail, IconAction, ListRow, layout, useTheme } from './ui';
+import { Action, Copy, EditorSheet, IconAction, ListRow, layout, useTheme } from './ui';
 import { backlogMessage, type BacklogLoadState } from './storage/backlogLoadState';
 
 const kinds: { value: TaskKind; label: string }[] = [
@@ -20,7 +20,6 @@ export function TaskBacklog({ db, databaseFailed, showList, showArchived, onOpen
   const { colors, input } = useTheme();
   const lock = useRef(false);
   const titleInput = useRef<TextInput>(null);
-  const [detailsOpen, setDetailsOpen] = useState(false);
   const [items, setItems] = useState<Task[]>([]);
   const [loadState, setLoadState] = useState<BacklogLoadState>('loading');
   const [title, setTitle] = useState('');
@@ -43,10 +42,10 @@ export function TaskBacklog({ db, databaseFailed, showList, showArchived, onOpen
     if (!editingTask) return;
     setEditing(editingTask.id); setTitle(editingTask.title); setKind(editingTask.kind);
     setDueDate(editingTask.dueDate ?? ''); setGoalId(editingTask.goalId);
-    setDetailsOpen(true); setError('');
+    setError('');
   }, [editingTask]);
 
-  function reset() { setTitle(''); setKind('task'); setDueDate(''); setGoalId(null); setEditing(null); setDetailsOpen(false); }
+  function reset() { setTitle(''); setKind('task'); setDueDate(''); setGoalId(null); setEditing(null); }
   async function refresh() {
     if (!db) return;
     setLoadState('loading');
@@ -87,7 +86,7 @@ export function TaskBacklog({ db, databaseFailed, showList, showArchived, onOpen
     <Copy>Task or goal title</Copy>
     <TextInput placeholderTextColor={colors.muted} accessibilityLabel="Task or goal title" editable={!busy} style={input} ref={titleInput} autoCapitalize="sentences"
       value={title} onChangeText={setTitle} placeholder="What do you want to do?" returnKeyType="done" onSubmitEditing={() => void save()} />
-    {detailsOpen && <>
+    <View style={layout.stack}>
       <Copy tone="muted">Type</Copy>
       <View style={layout.flow}>{kinds.map(option => <Action key={option.value} label={option.label} accessibilityRole="radio"
         accessibilityState={{ checked: kind === option.value }} disabled={busy}
@@ -102,8 +101,7 @@ export function TaskBacklog({ db, databaseFailed, showList, showArchived, onOpen
           {goals.map(goal => <Action key={goal.id} label={goal.title} accessibilityRole="radio" accessibilityState={{ checked: goalId === goal.id }} disabled={busy} onPress={() => setGoalId(goal.id)} />)}
         </View>
       </View>}
-    </>}
-    {!editing && !detailsOpen && <Action label="Add date or change type" disabled={busy} onPress={() => setDetailsOpen(true)} />}
+    </View>
     {!!error && <Copy accessibilityRole="alert" tone="error">{error}</Copy>}
   </View>;
 
@@ -118,22 +116,27 @@ export function TaskBacklog({ db, databaseFailed, showList, showArchived, onOpen
         disabled={busy} onPress={onOpenArchive} />}
       {!showArchived && archiveCount > 0 && !visibleItems.length && <Copy tone="muted">No active items.</Copy>}
       {showArchived && loadState === 'loaded' && !archiveCount && <Copy tone="muted">No archived items.</Copy>}
-      {visibleItems.map(item => <ListRow key={item.id} title={item.title} disabled={busy}
+      {(showArchived ? [visibleItems] : [visibleItems.filter(item => item.kind !== 'goal'), visibleItems.filter(item => item.kind === 'goal')]).map((group, index) => group.length > 0 &&
+        <View key={index} style={{ marginTop: 12 }}>
+          {!showArchived && <Copy tone="heading" accessibilityRole="header">{index === 0 ? 'Tasks' : 'Goals'}</Copy>}
+          {group.map(item => <ListRow key={item.id} title={item.title} disabled={busy}
         subtitle={[kinds.find(k => k.value === item.kind)?.label,
-          item.status === 'done' ? 'Done · tap the check to reopen' : item.status !== 'open' ? statuses.find(s => s.value === item.status)?.label : undefined,
+          item.status === 'done' && item.kind !== 'goal' ? 'Done · tap the check to reopen' : item.status !== 'open' ? statuses.find(s => s.value === item.status)?.label : undefined,
           item.dueDate && `Due ${item.dueDate}`,
           item.goalId && `Goal · ${items.find(goal => goal.id === item.goalId)?.title ?? 'Unavailable'}`].filter(Boolean).join(' · ')}
-        leading={item.status !== 'archived' ? <IconAction icon={item.status === 'done' ? 'check' : 'circle'}
+        icon={item.kind === 'goal' ? 'goal' : undefined}
+        leading={item.status !== 'archived' && item.kind !== 'goal' ? <IconAction icon={item.status === 'done' ? 'check' : 'circle'}
           label={item.status === 'done' ? `Reopen ${item.title}` : `Complete ${item.title}`} checked={item.status === 'done'}
           disabled={busy} onPress={() => void changeStatus(item.id, item.status === 'done' ? 'open' : 'done')} /> : undefined}
         trailing={<IconAction icon="more" label={`Actions for ${item.title}`} disabled={busy} onPress={() => onTaskMenu(item)} />}
         onPress={() => onEdit(item)} />)}
+        </View>)}
     </>}
-    {(capturing || selected) && <Detail title={selected ? 'Edit item' : 'New task'} onClose={closeEditor} busy={busy}
+    {(capturing || selected) && <EditorSheet title={selected ? 'Edit item' : 'Add to Inbox'} onClose={closeEditor} busy={busy}
       onShow={capturing ? () => titleInput.current?.focus() : undefined}
-      footer={<Action primary label={selected ? 'Save changes' : 'Add to Inbox'}
+      action={<Action primary label={selected ? 'Save' : 'Add'}
         disabled={!db || busy || loadState === 'loading' || !title.trim()} onPress={() => void save()} />}>
       {form}
-    </Detail>}
+    </EditorSheet>}
   </>;
 }

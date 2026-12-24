@@ -21,8 +21,9 @@ export function TaskActions({ task, busy, error, onClose, onEdit, onStatus, onDe
       <SafeAreaView edges={['top', 'right', 'left', 'bottom']} style={{ flex: 1, backgroundColor: '#0007', justifyContent: 'flex-end' }}>
         <Pressable accessibilityRole="button" accessibilityLabel="Dismiss task actions" disabled={busy}
           accessibilityState={{ disabled: busy }} style={{ flex: 1 }} onPress={back} />
-        <View accessibilityViewIsModal style={{ maxHeight: '90%', backgroundColor: colors.background, borderTopLeftRadius: 16, borderTopRightRadius: 16 }}>
-          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16 }}>
+        <View accessibilityViewIsModal style={{ maxHeight: '90%', backgroundColor: colors.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 8 }}>
+          <View accessible={false} style={{ width: 32, height: 4, borderRadius: 2, alignSelf: 'center', backgroundColor: colors.line }} />
+          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 20 }}>
             <Copy tone="heading" accessibilityRole="header">{confirm ? 'Delete this item?' : task.title}</Copy>
             {confirm ? <View style={layout.stack}>
               <Copy>This removes “{task.title}” from Inbox and any plans.{task.kind === 'goal' ? ' Linked next actions stay in Inbox.' : ''}</Copy>

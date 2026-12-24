@@ -1,6 +1,6 @@
 export const palettes = {
-  light: { background: '#FFFFFF', surface: '#F4F5F8', text: '#14151A', muted: '#515463', accent: '#353FB9', onAccent: '#FFFFFF', tint: '#E9EBFF', divider: '#7F8393', line: '#747886', error: '#A12130' },
-  dark: { background: '#14151A', surface: '#202128', text: '#F2F2F8', muted: '#BFC1CF', accent: '#B9BFFF', onAccent: '#20246B', tint: '#30345B', divider: '#83899E', line: '#9599AC', error: '#FFB3BB' },
+  light: { background: '#FBFAF8', surface: '#F2F0EE', text: '#202128', muted: '#585661', accent: '#A64D26', onAccent: '#FFFFFF', tint: '#FFDCCB', tintInk: '#773310', divider: '#DAD5D2', line: '#756E72', error: '#A12130' },
+  dark: { background: '#16171D', surface: '#23232B', text: '#F3F2F6', muted: '#B8B7C0', accent: '#FFA77E', onAccent: '#29170E', tint: '#553A31', tintInk: '#FFDCCB', divider: '#373740', line: '#95909E', error: '#FFB3BB' },
 };
 
 export function plannerInputStyle(colors: typeof palettes.light) {

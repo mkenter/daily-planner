@@ -51,3 +51,11 @@ export async function editTask(db: TaskDatabase, id: string, details: TaskDetail
 export async function setTaskStatus(db: TaskDatabase, id: string, status: TaskStatus): Promise<void> {
   await db.runAsync('UPDATE tasks SET status = ? WHERE id = ?', status, id);
 }
+
+
+export async function undoTaskArchive(db: TaskDatabase, id: string, previous: Exclude<TaskStatus, 'archived'>): Promise<boolean> {
+  const restored = await db.getAllAsync<{ id: string }>(
+    "UPDATE tasks SET status = ? WHERE id = ? AND status = 'archived' RETURNING id", previous, id,
+  );
+  return restored.length > 0;
+}

@@ -18,9 +18,9 @@ export const layout = StyleSheet.create({
 export function Copy({ tone, style, ...props }: ComponentProps<typeof Text> & { tone?: 'title' | 'heading' | 'muted' | 'error' }) {
   const { colors } = useTheme();
   return <Text {...props} style={[
-    { fontSize: tone === 'muted' ? 14 : 16, color: tone === 'muted' ? colors.muted : tone === 'error' ? colors.error : colors.text },
-    tone === 'title' && { fontSize: 22, fontWeight: '700' },
-    tone === 'heading' && { fontSize: 17, fontWeight: '700' },
+    { fontSize: tone === 'muted' ? 14 : 17, color: tone === 'muted' ? colors.muted : tone === 'error' ? colors.error : colors.text },
+    tone === 'title' && { fontSize: 32, fontWeight: '600' },
+    tone === 'heading' && { fontSize: 20, fontWeight: '600' },
     style,
   ]} />;
 }
@@ -43,14 +43,14 @@ export function Action({ label, primary, ...props }: Omit<ComponentProps<typeof 
     style={({ pressed }) => ({
       minHeight: 48, minWidth: 48, justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8,
       borderWidth: 2, borderColor: focused ? colors.line : 'transparent',
-      backgroundColor: primary ? colors.accent : selected || pressed ? colors.tint : 'transparent',
+      backgroundColor: primary ? colors.accent : selected ? colors.tint : pressed ? colors.surface : 'transparent',
       opacity: props.disabled ? 0.55 : 1,
     })}>
-    <Text style={{ fontSize: 16, fontWeight: '600', color: primary ? colors.onAccent : colors.accent }}>{label}</Text>
+    <Text style={{ fontSize: 16, fontWeight: '600', color: primary ? colors.onAccent : selected ? colors.tintInk : colors.accent }}>{label}</Text>
   </Pressable>;
 }
 
-const glyphs = { Today: '', Inbox: '', Settings: '⚙', add: '+', back: '‹', next: '›', check: '✓', circle: '○', calendar: '', account: '◎', intention: '✦', more: '⋮' };
+const glyphs = { Today: '', Inbox: '', Settings: '⚙', add: '+', back: '‹', next: '›', check: '✓', circle: '○', calendar: '', account: '◎', intention: '✦', more: '⋮', goal: '◎', edit: '✎', close: '×' };
 
 export function Glyph({ name, color }: { name: keyof typeof glyphs; color?: string }) {
   const { colors } = useTheme();
@@ -89,9 +89,8 @@ export function IconAction({ icon, label, onPress, disabled, filled, checked }: 
 }
 
 export function AppBar({ title, onBack, busy }: { title: string; onBack?: () => void; busy?: boolean }) {
-  const { colors } = useTheme();
   return <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 56, gap: 4,
-    paddingLeft: onBack ? 4 : 16, paddingRight: 16, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.divider }}>
+    paddingLeft: onBack ? 4 : 20, paddingRight: 20, paddingTop: 8 }}>
     {onBack && <IconAction icon="back" label="Back" disabled={busy} onPress={onBack} />}
     <Copy tone="title" accessibilityRole="header" style={{ flex: 1, paddingVertical: 8 }}>{title}</Copy>
   </View>;
@@ -128,9 +127,9 @@ export function ListRow({ title, subtitle, icon, onPress, disabled, leading, tra
       <Copy>{title}</Copy>
       {!!subtitle && <Copy tone="muted">{subtitle}</Copy>}
     </View>
-    {onPress && <Glyph name="next" color={colors.muted} />}
+    {onPress && !trailing && <Glyph name="next" color={colors.muted} />}
   </>;
-  const row = { minHeight: 56, flexDirection: 'row' as const, alignItems: 'center' as const, paddingVertical: 8, gap: 12 };
+  const row = { minHeight: 64, flexDirection: 'row' as const, alignItems: 'center' as const, paddingVertical: 8, gap: 12 };
   return <View style={{ flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.divider }}>
     {leading}
     {onPress ? <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} onFocus={() => setFocused(true)}
@@ -139,4 +138,33 @@ export function ListRow({ title, subtitle, icon, onPress, disabled, leading, tra
     </Pressable> : <View style={[row, { flex: 1 }]}>{content}</View>}
     {trailing}
   </View>;
+}
+
+export function EditorSheet({ title, onClose, busy, onShow, action, children }: {
+  title: string; onClose: () => void; busy: boolean; onShow?: () => void;
+  action: React.ReactNode; children: React.ReactNode;
+}) {
+  const { colors } = useTheme();
+  return <Modal transparent animationType="slide" statusBarTranslucent navigationBarTranslucent onShow={onShow}
+    onRequestClose={() => { if (!busy) onClose(); }}>
+    <SafeAreaProvider>
+      <SafeAreaView style={{ flex: 1, backgroundColor: '#0007' }}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, justifyContent: 'flex-end' }}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Dismiss editor" disabled={busy} onPress={onClose} style={{ flex: 1 }} />
+          <View accessibilityViewIsModal style={{ maxHeight: '100%', flexShrink: 1, backgroundColor: colors.surface,
+            borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 8 }}>
+            <View accessible={false} style={{ width: 32, height: 4, borderRadius: 2, backgroundColor: colors.line, alignSelf: 'center' }} />
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, paddingTop: 4 }}>
+              <IconAction icon="close" label="Close editor" disabled={busy} onPress={onClose} />
+              <Copy tone="heading" accessibilityRole="header" style={{ flex: 1 }}>{title}</Copy>
+              {action}
+            </View>
+            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 20, gap: 12 }}>
+              {children}
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    </SafeAreaProvider>
+  </Modal>;
 }
